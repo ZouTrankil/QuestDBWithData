@@ -31,7 +31,8 @@ QuestDBWithData/
 │   │   ├── data-app/               A 股入口，常驻时托管 Batch
 │   │   ├── batch/                  盘后任务、离线 L2、管理和调度
 │   │   ├── main-strategy-runtime/  主策略独立入口
-│   │   └── l2-live-app/            实时 L2 独立入口
+│   │   ├── l2-live-app/            实时 L2 独立入口
+│   │   └── l2-research/            通联 L2 日包的独立研究转存入口
 │   ├── us/                         美国表投影、利率来源、行情定义和时间入口
 │   │   └── data-app/               美股独立有限采集和正式写入入口
 │   └── btc/                        BTC 时间、币价定义和来源映射
@@ -132,6 +133,8 @@ A 股业务日和会话用 `Asia/Shanghai`。美股交易日和会话用 `Americ
 | 自有策略运行、订单、成交、持仓记录 | 本地 SQLite，不再建回 QuestDB |
 | 实时 L2 解析结果、分钟数据和累计状态 | 类型化 Parquet |
 | 实时 L2 原始接收日志、状态和提交引用 | SQLite |
+
+通联 L2 研究日包用独立的 Java 入口保存四张原始 Parquet。发布范围和事件时间见[通联 L2 研究转存决定](decisions/2026-11-21-通联L2研究转存.md)。
 
 Python 对 QuestDB 只读。同一个正式产物只保留一个写入方；正式评分或方案按现有 Java/Python 交接约定写入，不能只看文件在哪个仓库就决定归谁写。
 

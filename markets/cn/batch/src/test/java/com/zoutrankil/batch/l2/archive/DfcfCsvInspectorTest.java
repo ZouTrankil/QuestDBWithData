@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
 
+import com.zoutrankil.market.cn.l2.csv.CsvRecords;
+
 import java.io.ByteArrayInputStream;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -37,11 +39,11 @@ class DfcfCsvInspectorTest {
 
     private static String parse(String text, boolean buffered) {
         try (PushbackReader reader = buffered
-                ? new DfcfCsvInspector.BufferedPushbackReader(new StringReader(text))
+                ? new CsvRecords.BufferedPushbackReader(new StringReader(text))
                 : new PushbackReader(new BufferedReader(new StringReader(text), 65536), 1)) {
             var rows = new ArrayList<java.util.List<String>>();
             java.util.List<String> row;
-            while ((row = DfcfCsvInspector.readRecord(reader)) != null) rows.add(row);
+            while ((row = CsvRecords.readRecord(reader)) != null) rows.add(row);
             return "OK:" + rows;
         } catch (IOException failure) {
             return "ERROR:" + failure.getMessage();

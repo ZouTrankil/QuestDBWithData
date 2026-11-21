@@ -18,6 +18,7 @@
 | 盘后任务图、离线 L2 和归档 | `markets/cn/batch/` |
 | 主策略数据准备、评分和正式计划 | `markets/cn/main-strategy-runtime/` |
 | 实时 MQTT、解析和 Parquet 保存 | `markets/cn/l2-live-app/` |
+| 通联 L2 日包研究转存和查询 | `markets/cn/l2-research/` |
 | 美国利率、基础行情及来源映射 | `markets/us/`；有限采集入口在 `markets/us/data-app` |
 | BTC/ETH 时间、币价定义和映射 | `markets/btc/`；独立采集入口在 `markets/btc/data-app` |
 

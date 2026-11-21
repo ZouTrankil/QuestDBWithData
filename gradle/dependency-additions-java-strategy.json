@@ -1,9 +1,10 @@
 {
-  "reason": "原有 Parquet、训练文件与 MQTT 依赖随市场模块迁移，固定版本不变。",
+  "reason": "市场模块的 Parquet、训练文件与 MQTT 使用固定版本。通联 L2 研究沿用已锁定的 Parquet 依赖。",
   "projects": [
     ":markets:cn:data",
     ":markets:cn:main-strategy-runtime",
     ":markets:cn:l2-live-app",
+    ":markets:cn:l2-research",
     ":markets:cn:data-app"
   ],
   "configurations": [

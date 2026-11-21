@@ -1,5 +1,7 @@
 package com.zoutrankil.batch.l2.archive;
 
+import com.zoutrankil.market.cn.l2.csv.CsvRecords;
+
 import java.io.*;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -43,11 +45,11 @@ throw new IOException("unexpected source file");
     private static void read(Path file, String symbol, String day, Set<String> channels, Sink sink) throws Exception {
         long size=Files.size(file); var modified=Files.getLastModifiedTime(file);
         if (size > 536870912L) throw new IOException("source too large");
-        try (var r=new DfcfCsvInspector.BufferedPushbackReader(Files.newBufferedReader(file,StandardCharsets.UTF_8))) {
-            var header=DfcfCsvInspector.readRecord(r);
+        try (var r=new CsvRecords.BufferedPushbackReader(Files.newBufferedReader(file,StandardCharsets.UTF_8))) {
+            var header=CsvRecords.readRecord(r);
             validateHeader(header,file);
             List<String> values;
-            while ((values=DfcfCsvInspector.readRecord(r))!=null) {
+            while ((values=CsvRecords.readRecord(r))!=null) {
                 if(values.size()!=header.size()) throw new IOException("row width mismatch");
                 var row=new HashMap<String,String>();
                 for(int i=0;i<header.size();i++) row.put(header.get(i),values.get(i));
@@ -125,11 +127,11 @@ throw new IOException("unexpected source file");
     private static void readQuotes(Path file,String symbol,String day,Sink sink) throws Exception {
         long size=Files.size(file); var modified=Files.getLastModifiedTime(file);
         if(size>536870912L) throw new IOException("source too large");
-        try(var reader=new DfcfCsvInspector.BufferedPushbackReader(Files.newBufferedReader(file,StandardCharsets.UTF_8))) {
-            var header=DfcfCsvInspector.readRecord(reader);
+        try(var reader=new CsvRecords.BufferedPushbackReader(Files.newBufferedReader(file,StandardCharsets.UTF_8))) {
+            var header=CsvRecords.readRecord(reader);
             validateHeader(header,file);
             List<String> values;
-            while((values=DfcfCsvInspector.readRecord(reader))!=null) {
+            while((values=CsvRecords.readRecord(reader))!=null) {
                 if(values.size()!=header.size()) throw new IOException("row width mismatch");
                 var row=new HashMap<String,String>(); for(int i=0;i<header.size();i++) row.put(header.get(i),values.get(i));
                 if(!symbol.equals(row.get("SecuCode")) || !day.equals(row.get("TradingDay"))) throw new IOException("source identity mismatch");
@@ -144,7 +146,7 @@ throw new IOException("unexpected source file");
         for(String name:List.of("行情快照.csv","逐笔成交.csv","逐笔委托.csv","逐笔委托原始.csv")) {
             Path p=dir.resolve(name);
             if(!Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)) throw new IOException("missing regular source "+name);
-            try(var reader=new DfcfCsvInspector.BufferedPushbackReader(Files.newBufferedReader(p,StandardCharsets.UTF_8))) { validateHeader(DfcfCsvInspector.readRecord(reader),p); }
+            try(var reader=new CsvRecords.BufferedPushbackReader(Files.newBufferedReader(p,StandardCharsets.UTF_8))) { validateHeader(CsvRecords.readRecord(reader),p); }
             var digest=MessageDigest.getInstance("SHA-256"); long size=Files.size(p); var modified=Files.getLastModifiedTime(p);
             try(var in=Files.newInputStream(p)) { byte[] buf=new byte[65536]; for(int n;(n=in.read(buf))!=-1;) digest.update(buf,0,n); }
             if(Files.size(p)!=size || !Files.getLastModifiedTime(p).equals(modified)) throw new IOException("source changed while hashing");

@@ -1,5 +1,7 @@
 package com.zoutrankil.batch.l2.archive;
 
+import com.zoutrankil.market.cn.l2.csv.CsvRecords;
+
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
 import java.io.FilterInputStream;
@@ -645,9 +647,9 @@ public final class DfcfCsvParser {
         if (maxBytes < 1) throw new IllegalArgumentException("Positive CSV byte bound required");
         var bounded = new BoundedInputStream(Objects.requireNonNull(input), maxBytes);
         try (var reader =
-                new DfcfCsvInspector.BufferedPushbackReader(
+                new CsvRecords.BufferedPushbackReader(
                         new InputStreamReader(bounded, ENCODING))) {
-            List<String> header = DfcfCsvInspector.readRecord(reader);
+            List<String> header = CsvRecords.readRecord(reader);
             if (header == null) throw new IOException("DFCF CSV is empty");
             if (!header.isEmpty() && header.getFirst().startsWith("\uFEFF"))
                 header.set(0, header.getFirst().substring(1));
@@ -660,7 +662,7 @@ public final class DfcfCsvParser {
             for (String field : header) indexes.put(field, header.indexOf(field));
             var columns = new ColumnIndex(Map.copyOf(indexes), header.size());
             long count = 0;
-            for (List<String> row; (row = DfcfCsvInspector.readRecord(reader)) != null; ) {
+            for (List<String> row; (row = CsvRecords.readRecord(reader)) != null; ) {
                 if (row.size() != columns.width())
                     throw new IOException("DFCF row width differs from header");
                 LocalDate actual = sourceDate(row, columns);

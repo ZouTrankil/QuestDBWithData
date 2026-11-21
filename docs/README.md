@@ -25,6 +25,7 @@
 | Batch 怎么采集、盘后运行和恢复 | [批处理说明](batch.md)、[接口定义](batch/openapi.yaml)、[Batch 设计图解](batch-architecture-diagrams.md) |
 | ETF 行情写到一半怎么恢复 | [ETF 行情恢复](etf-daily-recovery.md) |
 | 主策略做了哪些计算，Java 和 Python 怎么配合 | [主策略数据链路](main-strategy-java-data.md) |
+| 通联 L2 日包怎么转存、核验和查询 | [通联 L2 研究转存](l2-tonglian-research.md) |
 | 本地 L2 文件怎么导入 | [L2 文件导入](l2-native-parquet-ingestion.md) |
 | 实时 L2 怎么部署 | [实时 L2 部署](../deploy/l2-live/README.md) |
 

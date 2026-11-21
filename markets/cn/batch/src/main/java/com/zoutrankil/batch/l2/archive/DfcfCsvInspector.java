@@ -1,11 +1,11 @@
 package com.zoutrankil.batch.l2.archive;
 
+import com.zoutrankil.market.cn.l2.csv.CsvRecords;
+
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.PushbackReader;
-import java.io.Reader;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
 import java.time.LocalDate;
@@ -17,7 +17,6 @@ import java.util.List;
 /** Streaming structural validator for the three raw DFCF CSV tables; it does not invent feature values. */
 final class DfcfCsvInspector {
     static final Charset ENCODING = Charset.forName("GB18030");
-    private static final int MAX_COLUMNS = 256, MAX_RECORD_CHARS = 2_000_000;
     private static final List<String> DEAL =
             List.of("自然日", "时间", "成交编号", "成交价格", "成交数量", "BS标志", "叫买序号", "叫卖序号");
     private static final List<String> ORDER =
@@ -39,8 +38,8 @@ final class DfcfCsvInspector {
                 };
         var stream = new DigestCountingInputStream(source, maxBytes);
         try (var reader =
-                new BufferedPushbackReader(new InputStreamReader(stream, ENCODING))) {
-            List<String> header = readRecord(reader);
+                new CsvRecords.BufferedPushbackReader(new InputStreamReader(stream, ENCODING))) {
+            List<String> header = CsvRecords.readRecord(reader);
             if (header == null) throw new IOException("DFCF CSV is empty: " + filename);
             if (!header.isEmpty() && header.getFirst().startsWith("\uFEFF"))
                 header.set(0, header.getFirst().substring(1));
@@ -53,7 +52,7 @@ final class DfcfCsvInspector {
                         "DFCF CSV is missing required fields in " + filename + ": " + missing);
             int dateIndex = header.indexOf("自然日");
             long rows = 0, dateMismatches = 0;
-            for (List<String> row; (row = readRecord(reader)) != null; ) {
+            for (List<String> row; (row = CsvRecords.readRecord(reader)) != null; ) {
                 if (row.size() != header.size())
                     throw new IOException("DFCF CSV row width differs from header: " + filename);
                 rows++;
@@ -83,127 +82,6 @@ final class DfcfCsvInspector {
         for (int i = 1; i <= 10; i++) columns.add("申买量" + i);
         for (int i = 1; i <= 10; i++) columns.add("申卖量" + i);
         return List.copyOf(columns);
-    }
-
-    // 读取一条 CSV 记录，处理引号、换行和字段长度限制。
-    static List<String> readRecord(PushbackReader in) throws IOException {
-        var row = new ArrayList<String>();
-        var field = new StringBuilder();
-        boolean quoted = false, closedQuote = false, any = false;
-        int recordChars = 0;
-        while (true) {
-            int value = in.read();
-            if (value < 0) {
-                if (quoted) throw new IOException("Unterminated quoted CSV field");
-                if (!any && row.isEmpty() && field.isEmpty()) return null;
-                addField(row, field);
-                return row;
-            }
-            any = true;
-            char c = (char) value;
-            if (++recordChars > MAX_RECORD_CHARS)
-                throw new IOException("DFCF CSV record exceeds configured character bound");
-            if (quoted) {
-                if (c == '"') {
-                    int next = in.read();
-                    if (next == '"') field.append('"');
-                    else {
-                        quoted = false;
-                        closedQuote = true;
-                        if (next >= 0) in.unread(next);
-                    }
-                } else field.append(c);
-                continue;
-            }
-            if (closedQuote) {
-                if (c == ',') {
-                    addField(row, field);
-                    field.setLength(0);
-                    closedQuote = false;
-                    continue;
-                }
-                if (c == '\r' || c == '\n') {
-                    consumeLf(in, c);
-                    addField(row, field);
-                    return row;
-                }
-                throw new IOException("Unexpected character after closing quote in CSV");
-            }
-            if (c == '"') {
-                if (field.length() != 0) throw new IOException("Quote inside unquoted CSV field");
-                quoted = true;
-            } else if (c == ',') {
-                addField(row, field);
-                field.setLength(0);
-            } else if (c == '\r' || c == '\n') {
-                consumeLf(in, c);
-                addField(row, field);
-                return row;
-            } else field.append(c);
-        }
-    }
-
-    // CSV 状态机只回退一个字符。批量取字符，避免逐字符跨多层同步 Reader。
-    static final class BufferedPushbackReader extends PushbackReader {
-        private final Reader source;
-        private final char[] buffer = new char[64 * 1024];
-        private int position, limit, pushed = -1;
-        private boolean closed;
-
-        BufferedPushbackReader(Reader source) {
-            super(source, 1);
-            this.source = source;
-        }
-
-        @Override
-        public int read() throws IOException {
-            if (closed) throw new IOException("Stream closed");
-            if (pushed >= 0) {
-                int result = pushed;
-                pushed = -1;
-                return result;
-            }
-            if (limit < 0) return -1;
-            if (position == limit) {
-                do {
-                    limit = source.read(buffer, 0, buffer.length);
-                } while (limit == 0);
-                position = 0;
-                if (limit < 0) return -1;
-            }
-            return buffer[position++];
-        }
-
-        // 把一个字符放回读取器，供下一次解析。
-        @Override
-        public void unread(int value) throws IOException {
-            if (closed) throw new IOException("Stream closed");
-            if (pushed >= 0) throw new IOException("Pushback buffer overflow");
-            pushed = value & 0xffff;
-        }
-
-        @Override
-        public void close() throws IOException {
-            if (!closed) {
-                closed = true;
-                super.close();
-            }
-        }
-    }
-
-    // 检查字段长度后加入当前记录。
-    private static void addField(List<String> row, StringBuilder field) throws IOException {
-        if (row.size() >= MAX_COLUMNS)
-            throw new IOException("DFCF CSV exceeds configured column-count bound");
-        row.add(field.toString());
-    }
-
-    // 处理 CRLF 行尾，保留非 LF 的后续字符。
-    private static void consumeLf(PushbackReader in, char c) throws IOException {
-        if (c == '\r') {
-            int next = in.read();
-            if (next >= 0 && next != '\n') in.unread(next);
-        }
     }
 
     record Inspection(

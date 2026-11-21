@@ -1,0 +1,27 @@
+plugins { id 'application' }
+
+dependencies {
+    implementation project(':markets:cn')
+    implementation 'org.apache.commons:commons-compress:1.28.0'
+    implementation 'org.tukaani:xz:1.12'
+    implementation 'org.apache.parquet:parquet-hadoop:1.17.1'
+    implementation 'org.apache.hadoop:hadoop-client-api:3.4.2'
+    runtimeOnly 'org.apache.hadoop:hadoop-client-runtime:3.4.2'
+}
+
+configurations.configureEach { resolutionStrategy.force 'commons-io:commons-io:2.21.0' }
+
+application {
+    applicationName = 'l2-research'
+    mainClass = 'com.zoutrankil.market.cn.l2.research.L2ResearchMain'
+    applicationDefaultJvmArgs = ['-Xms128m', "-Xmx${providers.gradleProperty('l2ResearchHeap').getOrElse('1g')}"]
+}
+
+processResources {
+    from(rootProject.file('config/apps/l2-research.properties'))
+}
+distributions {
+    main {
+        contents { from(rootProject.file('config/apps/l2-research.properties')) { into 'config' } }
+    }
+}

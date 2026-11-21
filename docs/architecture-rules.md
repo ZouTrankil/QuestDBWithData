@@ -9,6 +9,7 @@ A 股数据入口 ──→ A 股数据 / 来源 + A 股批处理 + 美国利率
 公共 data-app ─→ 通用数据引擎 + runtime-support
 主策略入口 ────→ A 股数据 + A 股批处理 + 美国来源
 实时 L2 ───────→ core + runtime-support
+通联 L2 研究 ──→ A 股共享 CSV 读取器
 A 股数据 ──────→ A 股来源契约
 市场业务 ──────→ 对应通用引擎 ──→ core
 ```
@@ -62,7 +63,7 @@ A 股数据 ──────→ A 股来源契约
 
 `verifyModuleBoundaries` 核对声明依赖、jar 归属、重复类、旧构建残留和配置打包，报告在 `build/reports/modules/market-boundaries.json`。`architectureTest` 读取实际 class 文件检查引用；`architecture-exceptions.tsv` 保留原格式，不用它跳过新的模块边界。
 
-模块和发行包检查另外验证依赖隔离：实时 L2 不加载数据 API、PGWire 或主策略，数据 API 和主策略不带 MQTT，统一市场发行包包含 SQLite 和 PGWire 驱动，Batch 库本身仍隔离数据服务依赖。通过包检查不等于通过了发行包检查，更不等于真实数据已经就绪。
+模块和发行包检查另外验证依赖隔离：实时 L2 不加载数据 API、PGWire 或主策略，数据 API 和主策略不带 MQTT，统一市场发行包包含 SQLite 和 PGWire 驱动，Batch 库本身仍隔离数据服务依赖。通联 L2 研究入口只依赖 A 股共享库及归档、Parquet 依赖。包检查、发行包检查和真实来源验收各有各的范围。
 
 构建输出为 `build/modules/<完整模块路径>/_output/`，父模块输出不会包含子模块输出，单独 clean 不会连带删除子模块。每个模块的 `verifyTestOwnership` 检查测试 class 和资源归属，聚合测试不能借用旧构建产物。
 
