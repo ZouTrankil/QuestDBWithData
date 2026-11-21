@@ -33,6 +33,8 @@ A 股数据 ──────→ A 股来源契约
 
 新增读取绑定不能重复 ID，启用的 READ 数据集必须有匹配版本的绑定。主程序和 Batch 共用的字段语义由 `DatasetSemantics` 等契约校验，但各自的分区、归档、分页和恢复规则继续分别维护。
 
+离线 L2 的 `cli`、`application`、`feature`、`source` 和 `checkpoint` 按文件职责分目录。兼容类仍属于原 `com.zoutrankil.batch.l2` 包，保留包内访问、入口类名和计算指纹；`archive` 及 `archive/baidu` 保持原包。模块检查识别这几处目录与包名的差异。
+
 ## 迁包时别改掉这些行为
 
 - ETF 持仓按公告日，份额按交易日；不同任务的日期、分页和空源规则不能混用。

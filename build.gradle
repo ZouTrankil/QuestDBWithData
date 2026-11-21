@@ -501,7 +501,11 @@ tasks.register('verifyModuleBoundaries') {
             entriesByModule[module.path] = entries
             def sourceTypes = module.sourceSets.main.java.files.collect { source ->
                 def sourceRoot = module.sourceSets.main.java.srcDirs.find { source.toPath().startsWith(it.toPath()) }
-                sourceRoot.toPath().relativize(source.toPath()).toString().replace('\\', '/').replaceAll(/\.java$/, '')
+                def path = sourceRoot.toPath().relativize(source.toPath()).toString().replace('\\', '/')
+                // 离线 L2 的兼容类按职责分目录，包名仍保持原样。
+                if (module.path == ':markets:cn:batch')
+                    path = path.replaceFirst(/^(com\/zoutrankil\/batch\/l2)\/(cli|application|feature|source|checkpoint)\//, '$1/')
+                path.replaceAll(/\.java$/, '')
             }.toSet()
             new java.util.zip.ZipFile(module.tasks.named('jar').get().archiveFile.get().asFile).withCloseable { zip ->
                 entries.findAll { it.endsWith('.class') }.each { entry ->

@@ -89,6 +89,7 @@ public final class BaiduPcsGoDownloader {
         this.runner = Objects.requireNonNull(runner);
     }
 
+    // 按原转存结果下载归档，并保存本地下载意图。
     public synchronized StagedArchive download(
             String remotePath, String logicalDate, long expectedBytes) throws IOException {
         if (!logicalDate.matches("[0-9]{8}")
@@ -176,6 +177,7 @@ public final class BaiduPcsGoDownloader {
         return new StagedArchive(logicalDate, archive, actual, uid);
     }
 
+    // 核对已有下载意图和文件，决定是否能复用原结果。
     private static Path findPrior(
             Path incoming, String remotePath, String date, long expectedBytes, String uid)
             throws IOException {
@@ -231,6 +233,7 @@ public final class BaiduPcsGoDownloader {
         return recovered;
     }
 
+    // 通过临时文件持久化下载意图。
     private static void writeIntent(Path path, DownloadIntent intent, boolean replace)
             throws IOException {
         Path temporary = path.resolveSibling(path.getFileName() + ".tmp");
@@ -257,6 +260,7 @@ public final class BaiduPcsGoDownloader {
         }
     }
 
+    // 流式计算下载文件摘要。
     private static String sha256(Path file) throws IOException {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
@@ -270,6 +274,7 @@ public final class BaiduPcsGoDownloader {
         }
     }
 
+    // 检查远端归档路径是否合法。
     private static void validateRemote(String path) {
         if (path == null
                 || !path.startsWith("/")
@@ -286,6 +291,7 @@ public final class BaiduPcsGoDownloader {
             throw new IllegalArgumentException("Remote archive basename must be YYYYMMDD.7z");
     }
 
+    // 检查本地目录及其路径安全性。
     private static void requireSafeDirectory(Path path) throws IOException {
         Path normalized = path.toAbsolutePath().normalize();
         // System ancestors such as macOS /var may intentionally be symlinks; reject
@@ -300,6 +306,7 @@ public final class BaiduPcsGoDownloader {
                     "Baidu download staging path is not a safe directory");
     }
 
+    // 执行 BaiduPCS-Go 命令并受超时约束。
     private static String runProcess(
             Path executable,
             Path workingDirectory,

@@ -5,6 +5,7 @@
 | 想了解什么 | 看哪篇 |
 | --- | --- |
 | 各模块做什么，代码从哪里看 | [代码结构](code-structure.md) |
+| 领域、数据层、系统架构和核心流程图 | [项目设计图解](architecture-diagrams.md) |
 | A 股模块的目录、模型、入口和当前能力 | [markets/cn 介绍](../markets/cn/README.md) |
 | 数据库地址、账号、日志、启动命令在哪里配 | [配置和启动](configuration.md) |
 | 用 IDEA 打断点，入口、参数和调用链怎么选 | [本地 Debug](debug.md) |
@@ -21,7 +22,7 @@
 | 程序怎么列出实库数据、说明和标签，如何导出目录 | [数据目录接口](data-catalog.md) |
 | 怎么改表结构 | [数据库迁移](flyway-schema-management.md) |
 | 怎么维护 MV，旧 meta 表怎么处理 | [QuestDB 维护](questdb-maintenance.md) |
-| Batch 怎么采集、盘后运行和恢复 | [批处理说明](batch.md)、[接口定义](batch/openapi.yaml) |
+| Batch 怎么采集、盘后运行和恢复 | [批处理说明](batch.md)、[接口定义](batch/openapi.yaml)、[Batch 设计图解](batch-architecture-diagrams.md) |
 | ETF 行情写到一半怎么恢复 | [ETF 行情恢复](etf-daily-recovery.md) |
 | 主策略做了哪些计算，Java 和 Python 怎么配合 | [主策略数据链路](main-strategy-java-data.md) |
 | 本地 L2 文件怎么导入 | [L2 文件导入](l2-native-parquet-ingestion.md) |

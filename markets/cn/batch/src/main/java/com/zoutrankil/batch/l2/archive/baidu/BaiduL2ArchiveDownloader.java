@@ -22,6 +22,7 @@ public final class BaiduL2ArchiveDownloader {
         this.downloader = Objects.requireNonNull(downloader);
     }
 
+    // 按日期转存并下载归档；返回结果仍需独立准入。
     public Result download(LocalDate date, boolean dryRun) throws IOException {
         var transfer = subscription.transfer(date, dryRun);
         if (dryRun)

@@ -50,6 +50,7 @@ public final class BaiduL2Subscription {
         this.intents = Objects.requireNonNull(intents);
     }
 
+    // 查找指定日期归档，登记转存意图并核对远端结果。
     public synchronized Result transfer(LocalDate date, boolean dryRun) {
         Objects.requireNonNull(date);
         String ymd = date.toString().replace("-", "");
@@ -59,6 +60,7 @@ public final class BaiduL2Subscription {
                 remoteRoot + "/" + ymd.substring(0, 4) + "/" + ymd.substring(4, 6) + "/" + filename;
         List<BaiduShareClient.Entry> existing = client.metadata(remote);
         var pending = intents.get(ymd);
+        // 上次转存结果未决时只核对原目标；无法证明成功就停下，不自动重发。
         if (pending.isPresent()) {
             var intent = pending.get();
             if (!intent.remotePath().equals(remote))
@@ -118,6 +120,7 @@ public final class BaiduL2Subscription {
         var intent = intents.reserve(ymd, remote, source.fsId(), source.size());
         if (intent.state() != BaiduTransferIntentStore.State.INTENT)
             throw new IllegalStateException("Prior Baidu transfer intent requires reconciliation");
+        // 远端调用前先标记结果未知，进程中断后仍能按原意图核对。
         intents.unknown(ymd);
         client.ensureDirectory(remote.substring(0, remote.lastIndexOf('/')));
         client.transfer(
@@ -137,11 +140,13 @@ public final class BaiduL2Subscription {
         return new Result("SAVED", ymd, remote, source.size());
     }
 
+    // 提取网盘路径末尾的名称。
     private static String basename(String path) {
         int index = path.lastIndexOf('/');
         return path.substring(index + 1);
     }
 
+    // 检测路径中的控制字符。
     private static boolean hasControl(String value) {
         return value.chars().anyMatch(Character::isISOControl);
     }

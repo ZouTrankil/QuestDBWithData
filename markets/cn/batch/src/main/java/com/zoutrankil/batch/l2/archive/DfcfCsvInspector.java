@@ -71,6 +71,7 @@ final class DfcfCsvInspector {
         }
     }
 
+    // 生成行情快照要求的列名和盘口档位。
     private static List<String> snapshotColumns() {
         var columns =
                 new ArrayList<>(
@@ -84,6 +85,7 @@ final class DfcfCsvInspector {
         return List.copyOf(columns);
     }
 
+    // 读取一条 CSV 记录，处理引号、换行和字段长度限制。
     static List<String> readRecord(PushbackReader in) throws IOException {
         var row = new ArrayList<String>();
         var field = new StringBuilder();
@@ -172,6 +174,7 @@ final class DfcfCsvInspector {
             return buffer[position++];
         }
 
+        // 把一个字符放回读取器，供下一次解析。
         @Override
         public void unread(int value) throws IOException {
             if (closed) throw new IOException("Stream closed");
@@ -188,12 +191,14 @@ final class DfcfCsvInspector {
         }
     }
 
+    // 检查字段长度后加入当前记录。
     private static void addField(List<String> row, StringBuilder field) throws IOException {
         if (row.size() >= MAX_COLUMNS)
             throw new IOException("DFCF CSV exceeds configured column-count bound");
         row.add(field.toString());
     }
 
+    // 处理 CRLF 行尾，保留非 LF 的后续字符。
     private static void consumeLf(PushbackReader in, char c) throws IOException {
         if (c == '\r') {
             int next = in.read();

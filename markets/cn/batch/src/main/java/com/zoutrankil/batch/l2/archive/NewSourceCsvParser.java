@@ -12,6 +12,7 @@ import java.util.*;
 /** 新来源 CSV 解析；沪市使用处理后委托，深市使用原始委托。 */
 public final class NewSourceCsvParser {
     interface Sink { void accept(Map<String,String> row) throws Exception; }
+    // 返回新格式指定文件的英文表头。
     private static List<String> expected(String name) throws IOException {
         if(name.equals("逐笔成交.csv")) return List.of("SecuCode","TradingDay","DealTime","DealID","BuyID","SellID","Price","Volume","Side","Channel","BizIndex");
         if(name.equals("逐笔委托原始.csv")) return List.of("SecuCode","TradingDay","OrderTime","OrderID","DBOrderID","OrderType","Price","Volume","Channel","BizIndex");
@@ -24,6 +25,7 @@ public final class NewSourceCsvParser {
         }
         throw new IOException("unexpected source file");
     }
+    // 返回新格式指定文件的中文表头。
     private static List<String> chineseExpected(String name) throws IOException {
 if(name.equals("逐笔成交.csv")) return List.of("交易所代码","自然日","时间","成交编号","叫买序号","叫卖序号","成交价格","成交数量","方向","行情频道号","流水号");
 if(name.equals("逐笔委托原始.csv")) return List.of("交易所代码","自然日","订单时间","交易所委托号","委托编号","委托类型","委托价格","委托数量","行情频道号","流水号");
@@ -31,11 +33,13 @@ if(name.equals("逐笔委托.csv")) return List.of("交易所代码","自然日"
 if(name.equals("行情快照.csv")) return List.of("交易所代码","自然日","时间","成交价","成交量","成交额","申卖价1","申卖价2","申卖价3","申卖价4","申卖价5","申卖价6","申卖价7","申卖价8","申卖价9","申卖价10","申卖量1","申卖量2","申卖量3","申卖量4","申卖量5","申卖量6","申卖量7","申卖量8","申卖量9","申卖量10","申买价1","申买价2","申买价3","申买价4","申买价5","申买价6","申买价7","申买价8","申买价9","申买价10","申买量1","申买量2","申买量3","申买量4","申买量5","申买量6","申买量7","申买量8","申买量9","申买量10","委卖笔数1","委卖笔数2","委卖笔数3","委卖笔数4","委卖笔数5","委卖笔数6","委卖笔数7","委卖笔数8","委卖笔数9","委卖笔数10","委买笔数1","委买笔数2","委买笔数3","委买笔数4","委买笔数5","委买笔数6","委买笔数7","委买笔数8","委买笔数9","委买笔数10","未成交委买总量","未成交委卖总量","成交总量","成交总金额","间隔内成交笔数","累计成交笔数","卖方加权平均委卖价","买方加权平均委买价","快照间隔");
 throw new IOException("unexpected source file");
     }
+    // 只接受对应文件已知的固定中英文表头。
     private static void validateHeader(List<String> header,Path file) throws IOException {
         if(header!=null && !header.isEmpty() && header.getFirst().startsWith("\uFEFF")) header.set(0,header.getFirst().substring(1));
         if(header != null && header.equals(chineseExpected(file.getFileName().toString()))) { header.clear(); header.addAll(expected(file.getFileName().toString())); }
         if(header==null || !header.equals(expected(file.getFileName().toString()))) throw new IOException("source schema drift");
     }
+    // 逐行读取来源，核对证券、日期及通道后交给接收方。
     private static void read(Path file, String symbol, String day, Set<String> channels, Sink sink) throws Exception {
         long size=Files.size(file); var modified=Files.getLastModifiedTime(file);
         if (size > 536870912L) throw new IOException("source too large");
@@ -58,24 +62,30 @@ throw new IOException("unexpected source file");
         }
         if(Files.size(file)!=size || !Files.getLastModifiedTime(file).equals(modified)) throw new IOException("source changed");
     }
+    // 读取必填字段，缺失时拒绝该行。
     private static String req(Map<String,String> r,String key) throws IOException {
         String v=r.get(key); if(v==null || v.isBlank()) throw new IOException("missing "+key); return v;
     }
+    // 把来源字段解析为十进制数。
     private static BigDecimal n(Map<String,String> r,String key) throws IOException {
         try { var v=new BigDecimal(req(r,key)); if(!Double.isFinite(v.doubleValue())) throw new NumberFormatException(); return v; }
         catch(NumberFormatException e) { throw new IOException("bad numeric "+key,e); }
     }
+    // 按新来源约定把价格原值除以 100。
     private static BigDecimal price(Map<String,String> r,String key) throws IOException { return n(r,key).movePointLeft(2); }
+    // 解析并校验来源时间字段。
     private static int time(Map<String,String> r,String key) throws IOException {
         try { int t=n(r,key).intValueExact(); if(t<0 || t>235959999 || (t/100000)%100>59 || (t/1000)%100>59) throw new ArithmeticException(); return t; }
         catch(ArithmeticException e) { throw new IOException("bad time",e); }
     }
+    // 定位指定交易所和证券的来源目录。
     private static Path symbolDirectory(Path root,String code,String exchange) throws IOException {
         if(!code.matches("\\d{6}") || !Set.of("SH","SZ").contains(exchange)) throw new IOException("invalid source identity");
         Path base=root.toRealPath(), dir=base.resolve(code);
         if(!Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS) || !dir.toRealPath().getParent().equals(base)) throw new IOException("unsafe source directory");
         return dir;
     }
+    // 读取新来源文件并转换为日特征共用的生产日数据。
     public static DfcfCsvParser.ProductionDay load(Path root,String code,String exchange,String day) throws Exception {
         String canonical=code+"."+exchange; LocalDate date=LocalDate.parse(day,DateTimeFormatter.BASIC_ISO_DATE); Path dir=symbolDirectory(root,code,exchange);
         var deals=new ArrayList<DfcfCsvParser.Deal>(); var orders=new ArrayList<DfcfCsvParser.Order>(); var quotes=new ArrayList<DfcfCsvParser.Quote>(); var channels=new HashSet<String>(); var buyIds=new HashSet<String>(); var sellIds=new HashSet<String>();
@@ -111,6 +121,7 @@ throw new IOException("unexpected source file");
         });
         return DfcfCsvParser.normalizeProductionDay(canonical,date,deals,orders,quotes);
     }
+    // 读取新来源盘口快照并映射各档价格和数量。
     private static void readQuotes(Path file,String symbol,String day,Sink sink) throws Exception {
         long size=Files.size(file); var modified=Files.getLastModifiedTime(file);
         if(size>536870912L) throw new IOException("source too large");
@@ -127,6 +138,7 @@ throw new IOException("unexpected source file");
         }
         if(Files.size(file)!=size || !Files.getLastModifiedTime(file).equals(modified)) throw new IOException("source changed");
     }
+    // 计算新来源文件摘要，供调用方固定输入身份。
     public static Map<String,String> fingerprint(Path dir) throws Exception {
         var result=new TreeMap<String,String>();
         for(String name:List.of("行情快照.csv","逐笔成交.csv","逐笔委托.csv","逐笔委托原始.csv")) {

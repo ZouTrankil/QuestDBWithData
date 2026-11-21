@@ -114,10 +114,12 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
                         .build();
     }
 
+    // 返回指定产物使用的目标列定义。
     public static List<Column> columns(Product product) {
         return COLUMNS.get(product);
     }
 
+    // 核对写入意图、目标表结构和 WAL 状态。
     @Override
     public void preflight(DurableWriter.Intent intent) throws Exception {
         requireIntent(intent);
@@ -141,6 +143,7 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
         if (suspended()) throw new IllegalStateException("L2 target WAL suspended");
     }
 
+    // 确认保留批次与待发送行一致，再提交 QuestDB。
     @Override
     public void send(DurableWriter.Intent intent) throws Exception {
         requireIntent(intent);
@@ -170,6 +173,7 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
         }
     }
 
+    // 按完整业务键回读字段并检查 WAL，形成核验证据。
     @Override
     public DurableWriter.Proof inspect(DurableWriter.Intent intent) throws Exception {
         requireIntent(intent);
@@ -233,6 +237,7 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
                 exact, exact, sendReturned, false, "questdb://" + table + "/" + intent.batchId());
     }
 
+    // 把指定产物的行编码为目标表 ILP 字节。
     public static byte[] encode(Product product, String table, List<Map<String, Object>> rows) {
         SourceContract.requireTarget(table);
         if (!table.matches("jdb_test_l2_[a-f0-9]{16}_(deals|orders|quotes)"))
@@ -286,6 +291,7 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
         return bytes;
     }
 
+    // 比较回读结果与本批预期键值。
     private boolean matches(JsonNode actual) {
         var columns = COLUMNS.get(product);
         if (!actual.isArray() || actual.size() != rows.size()) return false;
@@ -344,6 +350,7 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
         return matched.size() == rows.size();
     }
 
+    // 按列类型比较预期值和回读值。
     private static boolean equal(Column c, Object expected, Object actual) {
         if (expected == null) return actual == null;
         if (actual == null) return false;
@@ -360,6 +367,7 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
         return Objects.equals(expected, actual);
     }
 
+    // 检查待写入行的字段和业务键约束。
     private void validateRows() {
         for (var row : rows) {
             if (!row.keySet()
@@ -375,6 +383,7 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
         }
     }
 
+    // 按产物列定义生成隔离表建表语句。
     private String createSql() {
         var cs = COLUMNS.get(product);
         return "CREATE TABLE IF NOT EXISTS "
@@ -386,11 +395,13 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
                 + ")";
     }
 
+    // 确认写入意图绑定当前目标表和产物。
     private void requireIntent(DurableWriter.Intent i) {
         if (!table.equals(i.target()) || rows.size() != i.expectedRows())
             throw new IllegalArgumentException("Intent does not match L2 target/batch");
     }
 
+    // 查询目标表 WAL 是否暂停。
     private boolean suspended() throws Exception {
         var r = query("SELECT suspended FROM wal_tables() WHERE name='" + table + "'");
         if (r.path("dataset").size() != 1)
@@ -398,6 +409,7 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
         return r.path("dataset").get(0).get(0).asBoolean();
     }
 
+    // 执行有界 QuestDB 查询并检查响应。
     private JsonNode query(String sql) throws Exception {
         var response =
                 http.send(
@@ -421,6 +433,7 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
         }
     }
 
+    // 创建带鉴权设置的 QuestDB 请求。
     private HttpRequest.Builder request(URI uri) {
         var b = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(15));
         if (authorization != null && !authorization.isBlank())
@@ -428,6 +441,7 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
         return b;
     }
 
+    // 建立查询结果列名到位置的映射。
     private static Map<String, Integer> indexes(JsonNode r) {
         var m = new HashMap<String, Integer>();
         for (int i = 0; i < r.path("columns").size(); i++)
@@ -435,20 +449,24 @@ public final class L2QuestDbTablePort implements DurableWriter.Port {
         return m;
     }
 
+    // 转义 SQL 字符串字面量。
     private static String literal(String v) {
         return "'" + v.replace("'", "''") + "'";
     }
 
+    // 转义 ILP 字段中的特殊字符。
     private static String escape(String v) {
         return v.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
+    // 编码 ILP symbol 值。
     private static String symbol(String v) {
         if (v.contains("\n") || v.contains("\r"))
             throw new IllegalArgumentException("Multiline symbol rejected");
         return v.replace("\\", "\\\\").replace(" ", "\\ ").replace(",", "\\,").replace("=", "\\=");
     }
 
+    // 生成十档盘口的目标列定义。
     private static List<Column> quoteColumns() {
         var c =
                 new ArrayList<Column>(

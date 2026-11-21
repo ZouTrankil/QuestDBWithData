@@ -7,12 +7,14 @@ import java.util.Optional;
 
 /** Durable intent and unknown-outcome fence for non-transactional Baidu share transfers. */
 public final class BaiduTransferIntentStore {
+    // INTENT 已登记；UNKNOWN 表示远端结果未决；VERIFIED 表示已核对。
     public enum State {
         INTENT,
         UNKNOWN,
         VERIFIED
     }
 
+    // 日期对应唯一目标和来源身份，重试不能静默换文件。
     public record Intent(
             String date, String remotePath, long sourceFsId, long sourceSizeBytes, State state) {}
 
@@ -22,6 +24,7 @@ public final class BaiduTransferIntentStore {
         this.jdbc = Objects.requireNonNull(jdbc);
     }
 
+    // 登记日期、目标和来源身份；已有意图不允许换输入。
     public Intent reserve(String date, String remotePath, long fsId, long size) {
         jdbc.update(
                 "INSERT INTO baidu_transfer_intent(logical_date,remote_path,source_fs_id,source_size_bytes,state) VALUES(?,?,?,?, 'INTENT') ON CONFLICT(logical_date) DO NOTHING",
@@ -38,6 +41,7 @@ public final class BaiduTransferIntentStore {
         return existing;
     }
 
+    // 远端调用前将意图置为 UNKNOWN，防止中断后自动重发。
     public void unknown(String date) {
         int n =
                 jdbc.update(
@@ -46,6 +50,7 @@ public final class BaiduTransferIntentStore {
         if (n != 1) throw new IllegalStateException("Baidu transfer intent is not sendable");
     }
 
+    // 确认远端结果后标记 VERIFIED，并允许重复确认。
     public void verified(String date) {
         int n =
                 jdbc.update(
@@ -55,6 +60,7 @@ public final class BaiduTransferIntentStore {
             throw new IllegalStateException("Baidu transfer intent is not verifiable");
     }
 
+    // 读取指定日期的原转存意图。
     public Optional<Intent> get(String date) {
         return jdbc
                 .query(

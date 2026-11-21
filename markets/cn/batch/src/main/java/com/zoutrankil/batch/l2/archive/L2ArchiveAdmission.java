@@ -31,11 +31,13 @@ import java.util.zip.ZipFile;
 
 /** Bounded ZIP integrity gate. Admission records immutable source identity; it does not parse or ingest features. */
 public final class L2ArchiveAdmission {
+    // 每只证券的归档必须包含这三类表；数量和展开大小均有上限。
     private static final Set<String> REQUIRED = Set.of("逐笔成交.csv", "逐笔委托.csv", "行情.csv");
     private static final int MAX_MEMBERS = 100_000, MAX_SYMBOLS = 20_000;
     private static final DateTimeFormatter DATE = DateTimeFormatter.BASIC_ISO_DATE;
     private final JdbcTemplate jdbc;
     private final Path archiveRoot;
+    // 来源必须稳定足够长时间，压缩前后大小分别受限。
     private final Duration settleAge;
     private final long maxArchiveBytes, maxExpandedBytes;
     private final DfcfCsvInspector csvInspector = new DfcfCsvInspector();
@@ -57,6 +59,7 @@ public final class L2ArchiveAdmission {
         Files.createDirectories(this.archiveRoot);
     }
 
+    // 确认文件稳定，扫描归档并按内容摘要冻结原件。
     public synchronized Admission inspect(Path candidate, Instant now) throws IOException {
         Path file = candidate.toAbsolutePath().normalize();
         if (!file.startsWith(archiveRoot) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
@@ -83,6 +86,7 @@ public final class L2ArchiveAdmission {
         if (now.toEpochMilli() - before.lastModifiedTime().toMillis() < settleAge.toMillis())
             throw new NotStableException(
                     "Archive is still inside settle-age window; partial files are not admitted");
+        // 两次观察的大小、修改时间和内容摘要都要稳定，避免接收仍在写入的归档。
         String observedHash = sha256(file);
         var observed =
                 jdbc.query(
@@ -123,6 +127,7 @@ public final class L2ArchiveAdmission {
             if (filename.toLowerCase(Locale.ROOT).endsWith(".zip"))
                 scan = scanZip(staged, tradeDate);
             else scan = scanSevenZip(staged, tradeDate);
+            // 扫描通过后按内容摘要冻结原件，重复内容必须与已有文件一致。
             Path frozen = archiveRoot.resolve("frozen");
             Files.createDirectories(frozen);
             Path frozenPath =
@@ -202,6 +207,7 @@ public final class L2ArchiveAdmission {
         }
     }
 
+    // 复制时计算摘要，并核对复制前后的文件身份。
     private String copyAndFingerprint(
             Path source,
             Path destination,
@@ -249,6 +255,7 @@ public final class L2ArchiveAdmission {
         return hash;
     }
 
+    // 在解压预算内检查 ZIP 成员、表头和日期。
     private Scan scanZip(Path file, LocalDate date) throws IOException {
         Set<String> symbols = new HashSet<>(), tables = new HashSet<>();
         int members = 0;
@@ -290,6 +297,7 @@ public final class L2ArchiveAdmission {
                 evidence);
     }
 
+    // 在解压预算内检查 7z 成员、表头和日期。
     private Scan scanSevenZip(Path file, LocalDate date) throws IOException {
         Set<String> symbols = new HashSet<>(), tables = new HashSet<>();
         int members = 0;
@@ -346,6 +354,7 @@ public final class L2ArchiveAdmission {
                 evidence);
     }
 
+    // 校验归档成员的日期、证券目录和表名。
     private static String[] validateMember(String name, LocalDate date) throws IOException {
         String[] parts = canonicalMemberName(name).split("/");
         if (parts.length != 3
@@ -358,6 +367,7 @@ public final class L2ArchiveAdmission {
         return parts;
     }
 
+    // 拒绝绝对路径、父目录和其他不安全成员路径。
     private static void validateArchiveName(String name) throws IOException {
         String canonical = canonicalMemberName(name);
         Path normalized = Path.of(canonical).normalize();
@@ -368,10 +378,12 @@ public final class L2ArchiveAdmission {
                 || canonical.contains("://")) throw new IOException("Unsafe archive member path");
     }
 
+    // 统一归档成员路径分隔符。
     private static String canonicalMemberName(String name) {
         return name.replace('\\', '/');
     }
 
+    // 确认每只证券包含要求的来源表。
     private static void verifyCompleteMembers(Set<String> symbols, Set<String> tables)
             throws IOException {
         if (symbols.isEmpty()) throw new IOException("Archive contains no symbol data");
@@ -382,6 +394,7 @@ public final class L2ArchiveAdmission {
                             "Incomplete symbol archive: missing " + symbol + "/" + table);
     }
 
+    // 登记证券与来源表，并检查重复成员。
     private static void registerMember(String[] parts, Set<String> symbols, Set<String> tables)
             throws IOException {
         String key = parts[1] + "/" + parts[2];
@@ -391,6 +404,7 @@ public final class L2ArchiveAdmission {
             throw new IOException("Archive exceeds configured symbol-count bound");
     }
 
+    // 流式计算文件内容摘要。
     private static String sha256(Path file) throws IOException {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");

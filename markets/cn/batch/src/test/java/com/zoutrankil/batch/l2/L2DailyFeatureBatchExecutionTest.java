@@ -235,7 +235,7 @@ class L2DailyFeatureBatchExecutionTest {
         String source =
                 Files.readString(
                         Path.of(System.getProperty("l2.preview.source-root", "src/main/java"))
-                                .resolve("com/zoutrankil/batch/l2/L2ComputationFingerprint.java"));
+                                .resolve("com/zoutrankil/batch/l2/checkpoint/L2ComputationFingerprint.java"));
         for (var type : types)
             assertTrue(source.contains(type.getSimpleName() + ".class"), type.getName());
         assertEquals(

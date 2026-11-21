@@ -41,10 +41,12 @@ import java.util.zip.ZipFile;
 
 /** Materializes semantically mapped DFCF rows as immutable compressed staging artifacts. */
 public final class L2ArchiveMaterializer {
+    // 解析版本随清单固定；变更语义时不能复用旧产物。
     public static final String PARSER_VERSION = "dfcf-csv-mapper-v1";
     private static final Set<String> TABLES = Set.of("逐笔成交.csv", "逐笔委托.csv", "行情.csv");
     private static final int MAX_MEMBERS = 100_000, MAX_SYMBOLS = 20_000;
     private final Path root;
+    // 分别限制归档展开字节和物化产物字节。
     private final long maxExpandedBytes, maxMaterializedBytes;
 
     public L2ArchiveMaterializer(Path archiveRoot, long maxExpandedBytes, long maxMaterializedBytes)
@@ -60,6 +62,7 @@ public final class L2ArchiveMaterializer {
             throw new IOException("Parsed artifact directory cannot be a symbolic link");
     }
 
+    // 从已冻结归档生成语义产物和清单，并以目录原子发布。
     public synchronized Materialization materialize(L2ArchiveAdmission.Admission admission)
             throws IOException {
         Objects.requireNonNull(admission);
@@ -84,6 +87,7 @@ public final class L2ArchiveMaterializer {
                                 StandardOpenOption.WRITE,
                                 LinkOption.NOFOLLOW_LINKS);
                 FileLock ignored = tryLock(lockChannel)) {
+            // 同一归档只允许一个解析者；已有产物先核验，再决定是否复用。
             if (Files.exists(target, LinkOption.NOFOLLOW_LINKS))
                 return verifyExisting(target, admission);
             cleanAbandoned(outputRoot, sha);
@@ -104,6 +108,7 @@ public final class L2ArchiveMaterializer {
                         scanZip(frozen, admission.tradeDate(), sinks, summary);
                     else scanSevenZip(frozen, admission.tradeDate(), sinks, summary);
                 }
+                // 语义解析的成员、证券和原始行数必须与准入证据一致。
                 if (summary.members != admission.members()
                         || summary.symbols.size() != admission.symbols()
                         || summary.deals + summary.orders + summary.quotes
@@ -134,6 +139,7 @@ public final class L2ArchiveMaterializer {
                         Json.write(manifest),
                         StandardCharsets.UTF_8,
                         StandardOpenOption.CREATE_NEW);
+                // 三类产物和清单作为一个目录原子发布，避免暴露半成品。
                 try {
                     Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE);
                 } catch (AtomicMoveNotSupportedException unsupported) {
@@ -151,6 +157,7 @@ public final class L2ArchiveMaterializer {
         }
     }
 
+    // 逐个解析 ZIP 内的来源表，写入对应产物。
     private void scanZip(Path file, LocalDate date, Outputs sinks, MutableSummary summary)
             throws IOException {
         long[] expanded = {0};
@@ -176,6 +183,7 @@ public final class L2ArchiveMaterializer {
         verifyMembers(members, summary.symbols);
     }
 
+    // 逐个解析 7z 内的来源表，写入对应产物。
     private void scanSevenZip(Path file, LocalDate date, Outputs sinks, MutableSummary summary)
             throws IOException {
         long expanded = 0;
@@ -215,6 +223,7 @@ public final class L2ArchiveMaterializer {
         verifyMembers(members, summary.symbols);
     }
 
+    // 按来源表类型解析行，并累计成员和行数。
     private long scanTable(
             InputStream input,
             String symbol,
@@ -236,6 +245,7 @@ public final class L2ArchiveMaterializer {
         };
     }
 
+    // 校验成员路径与身份，并登记证券和成员。
     private static String[] member(
             String name, LocalDate date, Set<String> seen, MutableSummary summary)
             throws IOException {
@@ -261,6 +271,7 @@ public final class L2ArchiveMaterializer {
         return parts;
     }
 
+    // 确认每只证券的来源表集合完整。
     private static void verifyMembers(Set<String> members, Set<String> symbols) throws IOException {
         if (symbols.isEmpty()) throw new IOException("DFCF archive contains no symbol data");
         for (String symbol : symbols)
@@ -269,6 +280,7 @@ public final class L2ArchiveMaterializer {
                     throw new IOException("Incomplete DFCF symbol member set");
     }
 
+    // 核对已有清单、归档身份、产物大小和摘要后复用。
     private Materialization verifyExisting(Path directory, L2ArchiveAdmission.Admission admission)
             throws IOException {
         if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
@@ -301,10 +313,12 @@ public final class L2ArchiveMaterializer {
         return new Materialization(manifest, path, true);
     }
 
+    // 记录单个产物的相对路径、大小和摘要。
     private static Artifact artifact(Path path, Path directory) throws IOException {
         return new Artifact(directory.relativize(path).toString(), Files.size(path), sha256(path));
     }
 
+    // 创建受输出预算约束的压缩文本写入器。
     private static BufferedWriter writer(Path path, OutputBudget budget) throws IOException {
         OutputStream file = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW);
         return new BufferedWriter(
@@ -314,12 +328,14 @@ public final class L2ArchiveMaterializer {
                 64 * 1024);
     }
 
+    // 尝试取得当前归档的物化锁。
     private static FileLock tryLock(FileChannel channel) throws IOException {
         FileLock lock = channel.tryLock();
         if (lock == null) throw new IOException("Another process owns L2 materialization");
         return lock;
     }
 
+    // 持锁清理当前归档遗留的临时目录。
     private static void cleanAbandoned(Path root, String hash) throws IOException {
         try (var paths = Files.list(root)) {
             for (Path path :
@@ -332,6 +348,7 @@ public final class L2ArchiveMaterializer {
         }
     }
 
+    // 删除当前未发布的临时目录树。
     private static void deleteTree(Path path) throws IOException {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return;
         try (var walk = Files.walk(path)) {
@@ -340,6 +357,7 @@ public final class L2ArchiveMaterializer {
         }
     }
 
+    // 流式计算文件内容摘要。
     private static String sha256(Path file) throws IOException {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -353,8 +371,10 @@ public final class L2ArchiveMaterializer {
         }
     }
 
+    /** 已发布产物的相对文件名、字节数和内容摘要。 */
     public record Artifact(String file, long bytes, String sha256) {}
 
+    /** 冻结归档的解析版本、范围、分类计数和三类产物身份。 */
     public record Manifest(
             int schemaVersion,
             String parserVersion,
@@ -369,8 +389,10 @@ public final class L2ArchiveMaterializer {
             Map<String, Long> orderKinds,
             Map<String, Artifact> artifacts) {}
 
+    /** 物化清单、清单路径，以及本次是否复用已核验产物。 */
     public record Materialization(Manifest manifest, Path manifestPath, boolean reused) {}
 
+    // 解析过程中累积成员、证券和各类型记录数，用于与准入结果比较。
     private static final class MutableSummary {
         int members;
         long sourceRows, deals, orders, quotes;

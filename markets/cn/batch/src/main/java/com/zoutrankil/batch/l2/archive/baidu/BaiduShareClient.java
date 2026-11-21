@@ -77,6 +77,7 @@ public final class BaiduShareClient {
                         .build();
     }
 
+    // 解析分享链接和提取码，形成统一访问参数。
     public static Share normalizeShare(String input, String password) {
         URI parsed;
         try {
@@ -147,6 +148,7 @@ public final class BaiduShareClient {
         return Collections.unmodifiableMap(result);
     }
 
+    // 使用提取码访问受保护的分享。
     public void accessShared(Share share) {
         String surl = share.url().getPath().substring(4);
         JsonNode data =
@@ -160,6 +162,7 @@ public final class BaiduShareClient {
         if (!randsk.isBlank()) cookies.put("BDCLND", randsk);
     }
 
+    // 读取分享根目录的条目。
     public List<Entry> sharedRoot(Share share) {
         String html = request("GET", share.url().getPath(), null, share.url().toString());
         Matcher matcher = SHARE_DATA.matcher(html);
@@ -188,6 +191,7 @@ public final class BaiduShareClient {
         }
     }
 
+    // 读取分享目录的一页条目。
     public List<Entry> listShared(String path, long uk, long shareId, String shareToken, int page) {
         if (page < 1 || page > 100) throw new IllegalArgumentException("Share page out of bounds");
         String query =
@@ -211,6 +215,7 @@ public final class BaiduShareClient {
         return List.copyOf(result);
     }
 
+    // 读取分享目录的全部分页，检查分页上限。
     public List<Entry> allSharedChildren(Entry directory) {
         if (!directory.directory()) throw new IllegalArgumentException("Entry is not a directory");
         List<Entry> result = new ArrayList<>();
@@ -228,6 +233,7 @@ public final class BaiduShareClient {
         throw new IllegalStateException("Share directory exceeds the 100-page safety bound");
     }
 
+    // 读取自有网盘路径的元数据。
     public List<Entry> metadata(String path) {
         JsonNode info =
                 json(
@@ -246,6 +252,7 @@ public final class BaiduShareClient {
         return List.copyOf(result);
     }
 
+    // 逐级确保自有网盘目标目录存在。
     public void ensureDirectory(String path) {
         if (path == null
                 || !path.startsWith("/")
@@ -282,6 +289,7 @@ public final class BaiduShareClient {
             }
     }
 
+    // 提交分享文件到自有网盘的转存请求。
     public void transfer(
             String destination,
             List<Long> fsIds,
@@ -314,6 +322,7 @@ public final class BaiduShareClient {
                     throw new IllegalStateException("Baidu reported a per-file transfer failure");
     }
 
+    // 获取并缓存自有网盘请求令牌。
     private String token() {
         if (token == null) {
             JsonNode result =
@@ -331,6 +340,7 @@ public final class BaiduShareClient {
         return token;
     }
 
+    // 请求远端 JSON，检查状态和响应大小。
     private JsonNode json(
             String method, String path, String body, String referer, boolean missingOk) {
         String response = request(method, path, body, referer);
@@ -356,6 +366,7 @@ public final class BaiduShareClient {
         }
     }
 
+    // 发送网盘 HTTP 请求并处理响应。
     private String request(String method, String path, String body, String referer) {
         try {
             var builder =
@@ -390,6 +401,7 @@ public final class BaiduShareClient {
         }
     }
 
+    // 把当前 Cookie 组装成请求头。
     private String cookieHeader() {
         return cookies.entrySet().stream()
                 .map(e -> e.getKey() + "=" + e.getValue())
@@ -397,6 +409,7 @@ public final class BaiduShareClient {
                 .orElseThrow();
     }
 
+    // 把网盘响应转换为目录或文件条目。
     private static Entry entry(JsonNode n, long uk, long shareId, String token) {
         String path = n.path("path").asText(null);
         long fs = n.path("fs_id").asLong(0), size = n.path("size").asLong(0);
@@ -412,6 +425,7 @@ public final class BaiduShareClient {
                 token);
     }
 
+    // 把表单字段编码为请求正文。
     private static String form(Map<String, String> fields) {
         return fields.entrySet().stream()
                 .map(e -> enc(e.getKey()) + "=" + enc(e.getValue()))
@@ -419,20 +433,24 @@ public final class BaiduShareClient {
                 .orElse("");
     }
 
+    // 对请求参数做 URL 编码。
     private static String enc(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
+    // 判断文本是否为空或只含空白。
     private static boolean blank(String value) {
         return value == null || value.isBlank();
     }
 
+    // 判断地址是否指向本机回环。
     private static boolean isLoopback(URI uri) {
         return uri.getHost().equals("127.0.0.1")
                 || uri.getHost().equals("localhost")
                 || uri.getHost().equals("[::1]");
     }
 
+    // 解析链接查询参数，保留同名参数的多个值。
     private static Map<String, List<String>> parseQuery(String query) {
         Map<String, List<String>> out = new HashMap<>();
         if (query == null) return out;

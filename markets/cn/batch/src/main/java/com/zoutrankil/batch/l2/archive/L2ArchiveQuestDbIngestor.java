@@ -41,12 +41,14 @@ import java.util.zip.GZIPInputStream;
 
 /** Streams immutable semantic L2 artifacts to archive-scoped QuestDB tables through the durable writer protocol. */
 public final class L2ArchiveQuestDbIngestor {
+    // 每批最多 500 行，批次文件供写入与恢复核对。
     private static final int BATCH_ROWS = 500;
     private final Path root;
     private final URI endpoint;
     private final String authorization;
     private final SqliteLedger ledger;
     private final DurableWriter writer;
+    // 写入后只在指定期限内轮询可见性；超时不发布成功凭证。
     private final Duration visibilityTimeout, pollInterval;
 
     public L2ArchiveQuestDbIngestor(
@@ -76,10 +78,12 @@ public final class L2ArchiveQuestDbIngestor {
             throw new IllegalArgumentException("QuestDB HTTP endpoint must be an HTTP origin");
     }
 
+    // 判断是否已配置归档 QuestDB 写入目标。
     public boolean configured() {
         return endpoint != null;
     }
 
+    // 核对物化产物，逐类分批写入并在核验后发布凭证。
     public Result ingest(L2ArchiveMaterializer.Materialization materialization) throws Exception {
         if (!configured())
             throw new IllegalStateException(
@@ -99,6 +103,7 @@ public final class L2ArchiveQuestDbIngestor {
             throw new IOException("L2 outbox cannot be a symbolic link");
         var sent = new LinkedHashMap<String, Long>();
         var products = new LinkedHashMap<String, ProductCoverage>();
+        // 每类产物先核对文件大小和摘要，再按归档身份写入隔离表。
         for (var product : L2QuestDbTablePort.Product.values()) {
             String productName = product.name().toLowerCase(Locale.ROOT);
             var artifact = manifest.artifacts().get(productName);
@@ -136,6 +141,7 @@ public final class L2ArchiveQuestDbIngestor {
                     new ProductCoverage(
                             artifact.sha256(), count, table, List.copyOf(batches), true));
         }
+        // 所有分批均已核验且行数符合清单后，才发布覆盖凭证。
         var certificate =
                 new CoverageCertificate(
                         1,
@@ -160,6 +166,7 @@ public final class L2ArchiveQuestDbIngestor {
                 certificatePath);
     }
 
+    // 流式读取一类压缩产物，按固定行数切分写入批次。
     private long streamProduct(
             Path source,
             L2QuestDbTablePort.Product product,
@@ -195,6 +202,7 @@ public final class L2ArchiveQuestDbIngestor {
         return total;
     }
 
+    // 冻结批次文件和写入意图，等待该批达到 VERIFIED。
     private String writeChunk(
             List<Map<String, Object>> rows,
             L2QuestDbTablePort.Product product,
@@ -236,6 +244,7 @@ public final class L2ArchiveQuestDbIngestor {
                         + product.name().toLowerCase(Locale.ROOT)
                         + "-"
                         + String.format(Locale.ROOT, "%06d", chunk);
+        // 保留不可变批次文件作为写入意图；未达到 VERIFIED 不发布凭证。
         var intent =
                 new DurableWriter.Intent(
                         batchId,
@@ -263,6 +272,7 @@ public final class L2ArchiveQuestDbIngestor {
         return batchId;
     }
 
+    // 原子发布凭证；已有凭证必须与本次核验结果一致。
     private static void publishCertificate(Path path, CoverageCertificate certificate)
             throws IOException {
         String json = Json.write(certificate);
@@ -294,6 +304,7 @@ public final class L2ArchiveQuestDbIngestor {
         }
     }
 
+    // 以归档摘要、交易日和解析版本固定运行身份。
     private static RunRequest businessRequest(L2ArchiveMaterializer.Manifest m) {
         String version = L2ArchiveMaterializer.PARSER_VERSION + "-" + m.archiveSha256();
         Instant now = Instant.now();
@@ -314,6 +325,7 @@ public final class L2ArchiveQuestDbIngestor {
                 now);
     }
 
+    // 按产物类型映射字段，并保留来源行号和事件时间。
     private static Map<String, Object> map(
             JsonNode node, L2QuestDbTablePort.Product product, long sourceRowNumber)
             throws IOException {
@@ -375,6 +387,7 @@ public final class L2ArchiveQuestDbIngestor {
         return Collections.unmodifiableMap(row);
     }
 
+    // 按上海本地时间解析事件，再转换为 UTC 时刻。
     private static Instant eventTime(String date, int raw) throws IOException {
         try {
             if (raw < 0 || raw > 235959999) throw new DateTimeException("range");
@@ -392,12 +405,14 @@ public final class L2ArchiveQuestDbIngestor {
         }
     }
 
+    // 读取必需的文本字段。
     private static String text(JsonNode n, String k) throws IOException {
         var v = n.get(k);
         if (v == null || !v.isTextual()) throw new IOException("Missing L2 text field " + k);
         return v.asText();
     }
 
+    // 读取必需的整数，拒绝无效值。
     private static int integer(JsonNode n, String k) throws IOException {
         var v = n.get(k);
         if (v == null || !v.canConvertToInt())
@@ -405,12 +420,14 @@ public final class L2ArchiveQuestDbIngestor {
         return v.intValue();
     }
 
+    // 读取必需的长整数字段。
     private static long longNumber(JsonNode n, String k) throws IOException {
         var v = n.get(k);
         if (v == null || !v.canConvertToLong()) throw new IOException("Invalid L2 long field " + k);
         return v.longValue();
     }
 
+    // 读取必需的数值字段。
     private static double number(JsonNode n, String k) throws IOException {
         var v = n.get(k);
         if (v == null || v.isNull() || !v.isNumber() || !Double.isFinite(v.doubleValue()))
@@ -418,6 +435,7 @@ public final class L2ArchiveQuestDbIngestor {
         return v.doubleValue();
     }
 
+    // 保留可空数值字段的空值。
     private static void nullableNumber(Map<String, Object> row, String k, JsonNode v)
             throws IOException {
         if (v == null || v.isNull()) {
@@ -429,6 +447,7 @@ public final class L2ArchiveQuestDbIngestor {
         row.put(k, v.doubleValue());
     }
 
+    // 流式计算产物或批次文件摘要。
     private static String sha256(Path file) throws Exception {
         MessageDigest d = MessageDigest.getInstance("SHA-256");
         try (InputStream in = Files.newInputStream(file)) {
@@ -438,6 +457,7 @@ public final class L2ArchiveQuestDbIngestor {
         return HexFormat.of().formatHex(d.digest());
     }
 
+    /** 单类产物的来源摘要、目标、行数和已核验批次。 */
     public record ProductCoverage(
             String sourceArtifactSha256,
             long rows,
@@ -445,6 +465,7 @@ public final class L2ArchiveQuestDbIngestor {
             List<String> verifiedBatches,
             boolean exactPhysicalReadback) {}
 
+    /** 全部产物核验后发布的归档覆盖凭证。 */
     public record CoverageCertificate(
             int schemaVersion,
             String status,

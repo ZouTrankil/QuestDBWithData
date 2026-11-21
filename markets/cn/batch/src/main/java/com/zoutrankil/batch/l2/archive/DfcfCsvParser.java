@@ -280,12 +280,14 @@ public final class DfcfCsvParser {
 
     private DfcfCsvParser() {}
 
+    // 流式扫描逐笔成交，并把解析行交给调用方。
     public static long scanDeals(
             InputStream input, String symbol, LocalDate date, long maxBytes, RowSink<Deal> sink)
             throws IOException {
         return scanDeals(input, symbol, date, maxBytes, sink, false);
     }
 
+    // 流式扫描逐笔成交，并把解析行交给调用方。
     private static long scanDeals(
             InputStream input,
             String symbol,
@@ -355,12 +357,14 @@ public final class DfcfCsvParser {
                 sink);
     }
 
+    // 流式扫描逐笔委托，并保留来源订单语义。
     public static long scanOrders(
             InputStream input, String symbol, LocalDate date, long maxBytes, RowSink<Order> sink)
             throws IOException {
         return scanOrders(input, symbol, date, maxBytes, sink, false);
     }
 
+    // 流式扫描逐笔委托，并保留来源订单语义。
     private static long scanOrders(
             InputStream input,
             String symbol,
@@ -443,12 +447,14 @@ public final class DfcfCsvParser {
                 sink);
     }
 
+    // 流式扫描行情快照和十档盘口。
     public static long scanQuotes(
             InputStream input, String symbol, LocalDate date, long maxBytes, RowSink<Quote> sink)
             throws IOException {
         return scanQuotes(input, symbol, date, maxBytes, sink, false);
     }
 
+    // 流式扫描行情快照和十档盘口。
     private static long scanQuotes(
             InputStream input,
             String symbol,
@@ -617,6 +623,7 @@ public final class DfcfCsvParser {
                 .plusNanos(millis * 1_000_000L);
     }
 
+    // 构造来源记录排序键，处理无效时间。
     private static long timeSortKey(int time) {
         int hour = time / 10_000_000,
                 minute = (time / 100_000) % 100,
@@ -626,6 +633,7 @@ public final class DfcfCsvParser {
         return ((hour * 60L + minute) * 60 + second) * 1_000 + millis;
     }
 
+    // 按表头映射流式读取 CSV，并限制输入字节。
     private static <T> long scan(
             InputStream input,
             List<String> required,
@@ -670,10 +678,12 @@ public final class DfcfCsvParser {
         T map(List<String> row, ColumnIndex indexes) throws IOException;
     }
 
+    // 按表头位置读取字段。
     private static String field(List<String> row, ColumnIndex ix, String name) {
         return row.get(ix.index().get(name));
     }
 
+    // 读取并校验来源交易日期。
     private static LocalDate sourceDate(List<String> row, ColumnIndex ix) throws IOException {
         String text = field(row, ix, "自然日").strip();
         try {
@@ -690,6 +700,7 @@ public final class DfcfCsvParser {
         }
     }
 
+    // 读取来源时间编码。
     private static int sourceTime(List<String> row, ColumnIndex ix) throws IOException {
         try {
             int value =
@@ -701,6 +712,7 @@ public final class DfcfCsvParser {
         }
     }
 
+    // 读取十进制数值，保留来源精度。
     private static BigDecimal decimal(List<String> row, ColumnIndex ix, String name)
             throws IOException {
         String text = field(row, ix, name).strip();
@@ -714,6 +726,7 @@ public final class DfcfCsvParser {
         }
     }
 
+    // 按字段规则读取整数，并处理必填要求。
     private static long integer(List<String> row, ColumnIndex ix, String name, boolean required)
             throws IOException {
         String value = field(row, ix, name).strip();
@@ -728,11 +741,13 @@ public final class DfcfCsvParser {
         }
     }
 
+    // 读取整数，缺失时按该字段规则使用零。
     private static long integerOrZero(List<String> row, ColumnIndex ix, String name)
             throws IOException {
         return integer(row, ix, name, false);
     }
 
+    // 按调用方指定的转换规则解析数字。
     private static BigDecimal number(List<String> row, ColumnIndex ix, String name, boolean coerce)
             throws IOException {
         if (!coerce) return decimal(row, ix, name);
@@ -768,24 +783,28 @@ public final class DfcfCsvParser {
                         && (text.charAt(start + 7) | 32) == 'y';
     }
 
+    // 读取数字，缺失时按该字段规则使用零。
     private static BigDecimal numberOrZero(
             List<String> row, ColumnIndex ix, String name, boolean coerce) throws IOException {
         var value = number(row, ix, name, coerce);
         return value == null ? BigDecimal.ZERO : value;
     }
 
+    // 把来源价格映射为人民币价格字段。
     private static BigDecimal price(List<String> row, ColumnIndex ix, String name, boolean coerce)
             throws IOException {
         var value = number(row, ix, name, coerce);
         return value == null ? null : value.movePointLeft(4);
     }
 
+    // 读取数量字段。
     private static BigDecimal quantity(
             List<String> row, ColumnIndex ix, String name, boolean coerce) throws IOException {
         if (!coerce) return BigDecimal.valueOf(integerOrZero(row, ix, name));
         return numberOrZero(row, ix, name, true);
     }
 
+    // 按生产计算规则读取并处理标识符。
     private static String productionIdentifier(List<String> row, ColumnIndex ix, String name)
             throws IOException {
         var value = number(row, ix, name, true);
@@ -798,6 +817,7 @@ public final class DfcfCsvParser {
         }
     }
 
+    // 读取生产记录时间，并检查是否能用于计算。
     private static Integer productionTime(List<String> row, ColumnIndex ix) throws IOException {
         var value = number(row, ix, "时间", true);
         if (value == null) return null;
@@ -810,11 +830,13 @@ public final class DfcfCsvParser {
         }
     }
 
+    // 提取生产计算使用的成交标识。
     private static String productionDealId(List<String> row, ColumnIndex ix) {
         String value = field(row, ix, "成交编号").strip();
         return value.isEmpty() ? "nan" : value;
     }
 
+    // 读取并规范来源标识符。
     private static String identifier(List<String> row, ColumnIndex ix, String name)
             throws IOException {
         String value = field(row, ix, name).strip();
@@ -826,6 +848,7 @@ public final class DfcfCsvParser {
         }
     }
 
+    // 检查标识符是否表示正数。
     private static boolean positiveIdentifier(String value) {
         try {
             return !value.isBlank() && new BigInteger(value).signum() > 0;
@@ -863,6 +886,7 @@ public final class DfcfCsvParser {
         return code + "." + exchange;
     }
 
+    // 生成行情快照和十档盘口字段清单。
     private static List<String> snapshotHeaders() {
         var result =
                 new ArrayList<>(
