@@ -25,3 +25,30 @@ distributions {
         contents { from(rootProject.file('config/apps/l2-research.properties')) { into 'config' } }
     }
 }
+
+// 日特征入口单独装配 Batch，保留原研究转存发行包的依赖边界。
+sourceSets {
+    dailyFeatures {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    dailyFeaturesImplementation.extendsFrom implementation
+    dailyFeaturesRuntimeOnly.extendsFrom runtimeOnly
+}
+dependencies {
+    dailyFeaturesImplementation(project(':markets:cn:batch')) { transitive = false }
+}
+tasks.register('dailyFeatures', JavaExec) {
+    group = 'application'
+    mainClass = 'com.zoutrankil.market.cn.l2.research.TonglianDailyFeatures'
+    classpath = sourceSets.dailyFeatures.runtimeClasspath
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(24) }
+    jvmArgs '-Xms2g', "-Xmx${providers.gradleProperty('l2DailyHeap').getOrElse('14g')}"
+}
+
+dependencies {
+    testImplementation sourceSets.dailyFeatures.output
+    testImplementation(project(':markets:cn:batch')) { transitive = false }
+}

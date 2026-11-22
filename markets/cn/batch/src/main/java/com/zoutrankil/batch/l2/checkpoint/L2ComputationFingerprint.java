@@ -13,6 +13,8 @@ import com.zoutrankil.data.domain.l2.L2DailyFeatureField;
 import com.zoutrankil.data.domain.l2.L2DailyFeatures;
 import com.zoutrankil.data.domain.l2.L2DailyFeaturesKey;
 
+import com.zoutrankil.market.cn.l2.mapper.TonglianFeatureInput;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
@@ -20,14 +22,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
-final class L2ComputationFingerprint {
+public final class L2ComputationFingerprint {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String CHECKPOINT_VERSION = "l2-native-batch-v1";
 
     private L2ComputationFingerprint() {}
 
     // 对计算类及运行依赖版本取摘要，变更后使旧检查点失效。
-    static String computeFingerprint() throws IOException {
+    public static String computeFingerprint() throws IOException {
         var classes = new TreeMap<String, Class<?>>();
         for (Class<?> type :
                 List.of(
@@ -41,6 +43,7 @@ final class L2ComputationFingerprint {
                         L2NewSourceFileSource.class,
                         L2NewSourceBatchCli.class,
                         NewSourceCsvParser.class,
+                        TonglianFeatureInput.class,
                         L2CheckpointStore.class,
                         L2FileCheckpointStore.class,
                         L2BatchState.class,

@@ -1,6 +1,7 @@
 package com.zoutrankil.batch.l2.archive;
 
 import com.zoutrankil.market.cn.l2.csv.CsvRecords;
+import com.zoutrankil.market.cn.l2.mapper.TonglianFeatureInput;
 
 import java.io.*;
 import java.math.BigDecimal;
@@ -89,39 +90,28 @@ throw new IOException("unexpected source file");
     }
     // 读取新来源文件并转换为日特征共用的生产日数据。
     public static DfcfCsvParser.ProductionDay load(Path root,String code,String exchange,String day) throws Exception {
-        String canonical=code+"."+exchange; LocalDate date=LocalDate.parse(day,DateTimeFormatter.BASIC_ISO_DATE); Path dir=symbolDirectory(root,code,exchange);
-        var deals=new ArrayList<DfcfCsvParser.Deal>(); var orders=new ArrayList<DfcfCsvParser.Order>(); var quotes=new ArrayList<DfcfCsvParser.Quote>(); var channels=new HashSet<String>(); var buyIds=new HashSet<String>(); var sellIds=new HashSet<String>();
-        // 供应商文档与样本方向不一致；这里采用用户确认的 0 买、1 卖推断。
-        read(dir.resolve("逐笔成交.csv"),code,day,channels,r->{
-            String side=req(r,"Side"); var s=switch(side) { case "0" -> DfcfCsvParser.DealSide.BUY; case "1" -> DfcfCsvParser.DealSide.SELL; case "-1" -> DfcfCsvParser.DealSide.BUY_CANCEL; case "-11" -> DfcfCsvParser.DealSide.SELL_CANCEL; default -> throw new IOException("unknown side"); };
-            var p=price(r,"Price"); String buy=req(r,"BuyID"),sell=req(r,"SellID");
-            if(!buy.equals("0") && !buy.equals("-9")) buyIds.add(buy);
-            if(!sell.equals("0") && !sell.equals("-9")) sellIds.add(sell);
-            if((s==DfcfCsvParser.DealSide.BUY || s==DfcfCsvParser.DealSide.SELL) && p.signum()<=0) throw new IOException("nonpositive trade");
-            if((s==DfcfCsvParser.DealSide.BUY_CANCEL && (p.signum()>0 || Long.parseLong(buy)<=0 || Long.parseLong(sell)>0)) || (s==DfcfCsvParser.DealSide.SELL_CANCEL && (p.signum()>0 || Long.parseLong(sell)<=0 || Long.parseLong(buy)>0))) throw new IOException("cancel identity mismatch");
-            // 负成交量是来源异常，不能进入正式特征计算。
-            var volume=n(r,"Volume");
-            if(volume.signum()<0) throw new IOException("negative deal volume");
-            deals.add(new DfcfCsvParser.Deal(canonical,date,time(r,"DealTime"),req(r,"DealID"),s==DfcfCsvParser.DealSide.BUY?"B":s==DfcfCsvParser.DealSide.SELL?"S":"",buy,sell,p,volume,s));
+        LocalDate date = LocalDate.parse(day, DateTimeFormatter.BASIC_ISO_DATE);
+        Path dir = symbolDirectory(root, code, exchange);
+        var input = new TonglianFeatureInput(code + "." + exchange, date);
+        var channels = new HashSet<String>();
+        read(dir.resolve("逐笔成交.csv"), code, day, channels, r ->
+                input.deal(time(r, "DealTime"), req(r, "DealID"), req(r, "BuyID"), req(r, "SellID"),
+                        n(r, "Price"), n(r, "Volume"), req(r, "Side"),
+                        req(r, "Channel")));
+        Path order = dir.resolve(exchange.equals("SH") ? "逐笔委托.csv" : "逐笔委托原始.csv");
+        read(order, code, day, channels, r ->
+                input.order(time(r, "OrderTime"), req(r, "OrderID"), n(r, "OrderType").intValueExact(),
+                        n(r, "Price"), n(r, "Volume"), req(r, "Channel")));
+        readQuotes(dir.resolve("行情快照.csv"), code, day, r -> {
+            var levels = new ArrayList<DfcfCsvParser.BookLevel>(10);
+            for (int i = 1; i <= 10; i++)
+                levels.add(new DfcfCsvParser.BookLevel(price(r, "BidPrice" + i), n(r, "BidVolume" + i),
+                        price(r, "AskPrice" + i), n(r, "AskVolume" + i)));
+            input.quote(time(r, "TickTime"), price(r, "Price"), n(r, "Volume"), n(r, "Turnover"),
+                    n(r, "TotalVolume"), n(r, "TotalTurnover"), n(r, "TotalBidVolume"),
+                    n(r, "TotalAskVolume"), price(r, "WeightBidPrice"), price(r, "WeightAskPrice"), levels);
         });
-        // 沪市处理后委托包含新增订单和数量修订；深市保留原始委托以免重复合成撤单。
-        read(dir.resolve(exchange.equals("SH")?"逐笔委托.csv":"逐笔委托原始.csv"),code,day,channels,r->{
-            int typ=n(r,"OrderType").intValueExact(); boolean buy; boolean cancel=false; String vendorType;
-            if(exchange.equals("SH")) { if(typ!=0 && typ!=10 && typ!=-1 && typ!=-11) throw new IOException("unknown SH order"); buy=typ==0 || typ==-1; cancel=typ<0; vendorType=cancel?"D":"A"; }
-            else { if(typ!=1 && typ!=2 && typ!=3 && typ!=11 && typ!=12 && typ!=13) throw new IOException("unknown SZ order"); buy=typ<10; int base=buy?typ:typ-10; vendorType=base==1?"0":base==2?"1":"U"; }
-            if(req(r,"Channel").equals("-99") && (!exchange.equals("SH") || cancel || channels.size()!=1 || !(buy?buyIds:sellIds).contains(req(r,"OrderID")))) throw new IOException("synthetic order channel not anchored");
-            var kind=cancel?(buy?DfcfCsvParser.OrderKind.CANCEL_BUY:DfcfCsvParser.OrderKind.CANCEL_SELL):(buy?DfcfCsvParser.OrderKind.ADD_BUY:DfcfCsvParser.OrderKind.ADD_SELL);
-            orders.add(new DfcfCsvParser.Order(canonical,date,time(r,"OrderTime"),req(r,"OrderID"),vendorType,buy?"B":"S",price(r,"Price"),n(r,"Volume"),typ,kind,!cancel));
-        });
-        int[] previous={-1};
-        // 行情快照没有频道列，不参与订单频道校验。
-        readQuotes(dir.resolve("行情快照.csv"),code,day,r->{
-            int t=time(r,"TickTime"), diff=previous[0]<0?0:Math.max(0,t-previous[0]); previous[0]=t;
-            var levels=new ArrayList<DfcfCsvParser.BookLevel>();
-            for(int i=1;i<=10;i++) levels.add(new DfcfCsvParser.BookLevel(price(r,"BidPrice"+i),n(r,"BidVolume"+i),price(r,"AskPrice"+i),n(r,"AskVolume"+i)));
-            quotes.add(new DfcfCsvParser.Quote(canonical,date,t,diff,price(r,"Price"),n(r,"Volume"),n(r,"Turnover"),n(r,"TotalVolume"),n(r,"TotalTurnover"),n(r,"TotalBidVolume"),n(r,"TotalAskVolume"),price(r,"WeightBidPrice"),price(r,"WeightAskPrice"),levels));
-        });
-        return DfcfCsvParser.normalizeProductionDay(canonical,date,deals,orders,quotes);
+        return input.finish();
     }
     // 读取新来源盘口快照并映射各档价格和数量。
     private static void readQuotes(Path file,String symbol,String day,Sink sink) throws Exception {
