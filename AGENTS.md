@@ -56,3 +56,9 @@
 文档或注释改动做对应检查，不默认启动全量测试或外部作业。行为变更执行相关模块测试，涉及模块/依赖时检查 `architectureTest`、`verifyModuleBoundaries` 和相应发行包。具体命令与验收范围见[验证和交付](docs/project-structure-and-standards.md#怎么验证和交付)。
 
 交付说明修改内容、验证结果和剩余限制。已授权范围内持续完成工作，不另加重复确认流程；涉及重要设计变化时同步更新主规范并留下设计决定记录。
+
+
+
+ssh questdb
+
+tailscale ssh zouqiang@100.86.91.120 -o Hostname=100.86.91.120
