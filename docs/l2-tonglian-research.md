@@ -85,3 +85,32 @@ sample=sample-570f6cacf9df316a9562dc7bb0e2a9b0762bcf37dee329e6871261ef06b0b905
 每个日期的 `manifest.cost` 记录包字节数、归档全部 CSV 展开字节数、本次选中 CSV 展开字节数、Parquet 实际字节数、总行数、文件和行组数、临时展开峰值和 JVM 设置。`parquetOverCsv` 为 Parquet 除以当次选中 CSV 展开字节。全流程吞吐为展开 CSV MiB 除以从开始取解压流到完成 Parquet 回读核验的秒数。直接流式读取时，解压与转换在一个阶段测量。成本还记录包含源归档前后两次 SHA-256 的总耗时。多日整包任务以第一个通过核验的完整日和剩余包目录里的展开量估算耗时及新增 Parquet 磁盘。小样本不参与外推。
 
 真实数据、查询实测和限制见 [验收记录](l2-tonglian-research-acceptance.md)。
+
+## 从 Parquet 计算日特征
+
+在仓库根目录运行。32 GiB 机器可从 8 个 worker、10 GiB 堆上限起步。循环每天启动一个 JVM，等当天退出再启动下一天。退出时堆和解码缓冲都会释放。
+
+```sh
+for day in 2026-11-09 2026-11-10; do
+  ./gradlew --no-daemon :markets:cn:l2-research:dailyFeatures -Pl2DailyHeap=10g \
+    --args="var/l2-research/tonglian var/l2-research/tonglian-daily-features 8 $day full" || break
+done
+```
+
+入口读取已发布的 `tonglian-v1` 清单并核对分片摘要。按交易日串行运行，日内用多个 worker 读取连续证券区间。读取时按证券范围裁剪分片和行组，只解析计算所需列。每个 worker 一次保留一只证券的数据。
+
+成交和快照按源行序读取。证券代码只接受本批覆盖的 `00`、`30`、`60`、`68` 前缀，按板块归属补齐沪深后缀。沪市使用处理后委托，深市使用原始委托。CSV 和 Parquet 共用通联字段映射，再进入现有 `v1.3` 日特征流水线。
+
+输出按 `YYYYMMDD` 分目录。每个目录有 `l2_daily_features.jsonl`、`manifest.json` 和 `errors.jsonl`。业务键为交易日和证券。一行包含原 110 个字段，解析器版本为 `tonglian_parquet_v1`。本地文件供研究回读。
+
+程序核对结果的业务键、字段和来源稳定性后原子发布。清单记录输入摘要、计算指纹、结果摘要、证券覆盖和分段耗时。重跑只复用计算指纹及摘要匹配的完整日。出现拒收证券时保留 `PARTIAL` 和错误明细。
+
+Linux 上长时间运行可由独立的 `systemd` 用户服务启动上述循环，让批任务和桌面应用使用不同进程组。可用 `-Pl2DailyGcLog=/绝对路径/当天.gc.log` 保留 GC 日志。系统内存包含 JVM 堆、原生缓冲和文件缓存，观察进程峰值和系统内存压力时也要计入这些开销。
+
+### 10 个交易日实测
+
+2026 年 11 月 9 日至 20 日的 10 个交易日全部通过回读。输入分片共 69.57 GiB，产出 52,173 条股票日特征，拒收 0 条。回读核对了证券覆盖、110 个字段、来源清单与输出摘要。结果保存在本地 JSONL。
+
+Java 日任务累计耗时 53 分 49 秒，其中分片核验 9 分 55 秒，读取和计算 43 分 47 秒。累计耗时包含发布，排除 Gradle 启动和中断时间。本轮只测 Parquet 源。
+
+前两天使用 12 个 worker、14 GiB 堆上限。后 8 天使用独立的 `systemd` 用户服务，每天启动一个 JVM，配置 8 个 worker、10 GiB 堆上限。后 8 天单日耗时 5 分 05 秒至 6 分 02 秒。采到的 JVM RSS 最高约 10.1 GiB，服务内存峰值约 14.0 GiB（含文件缓存），未发生内存杀进程。

@@ -45,7 +45,9 @@ tasks.register('dailyFeatures', JavaExec) {
     mainClass = 'com.zoutrankil.market.cn.l2.research.TonglianDailyFeatures'
     classpath = sourceSets.dailyFeatures.runtimeClasspath
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(24) }
-    jvmArgs '-Xms2g', "-Xmx${providers.gradleProperty('l2DailyHeap').getOrElse('14g')}"
+    jvmArgs '-Xms1g', "-Xmx${providers.gradleProperty('l2DailyHeap').getOrElse('10g')}"
+    def gcLog = providers.gradleProperty('l2DailyGcLog')
+    if (gcLog.isPresent()) jvmArgs "-Xlog:gc:file=${gcLog.get()}:time,uptime,level,tags"
 }
 
 dependencies {
