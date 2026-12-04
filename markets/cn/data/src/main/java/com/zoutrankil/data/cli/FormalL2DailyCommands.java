@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -44,14 +45,13 @@ public final class FormalL2DailyCommands implements CliCommandFamily {
     @Override
     public void execute(String command, Map<String, String> options) throws Exception {
         if (command.equals("reconcile-formal-l2-jsonl-day")) {
-            if (!options.keySet().equals(Set.of("--date", "--source-root", "--run-id")))
-                throw new IllegalArgumentException(
-                        "Expected --date YYYY-MM-DD --source-root PATH --run-id PRIOR_RUN_ID");
+            Path tonglianRoot = optionalTonglianRoot(options, Set.of("--date", "--source-root", "--run-id"));
             LocalDate day = LocalDate.parse(options.get("--date"));
             var reconciliation =
                     ingestion.reconcileNativeJsonlInDoubt(
                             day,
                             Path.of(options.get("--source-root")),
+                            tonglianRoot,
                             options.get("--run-id"),
                             () -> Thread.currentThread().isInterrupted());
             CliOutput.printJson(
@@ -67,8 +67,7 @@ public final class FormalL2DailyCommands implements CliCommandFamily {
             return;
         }
         if (command.equals("ingest-formal-l2-jsonl-day")) {
-            if (!options.keySet().equals(Set.of("--date", "--source-root")))
-                throw new IllegalArgumentException("Expected --date YYYY-MM-DD --source-root PATH");
+            Path tonglianRoot = optionalTonglianRoot(options, Set.of("--date", "--source-root"));
             LocalDate day = LocalDate.parse(options.get("--date"));
             if (day.isAfter(marketTime.today()))
                 throw new IllegalArgumentException("Current or historical L2 date required");
@@ -76,6 +75,7 @@ public final class FormalL2DailyCommands implements CliCommandFamily {
                     ingestion.ingestNativeJsonlAndValidate(
                             day,
                             Path.of(options.get("--source-root")),
+                            tonglianRoot,
                             () -> Thread.currentThread().isInterrupted());
             CliOutput.printJson(
                     Map.of(
@@ -86,7 +86,9 @@ public final class FormalL2DailyCommands implements CliCommandFamily {
                             "evidence",
                             evidence,
                             "coverageScope",
-                            "COMPLETE native parser manifest universe",
+                            tonglianRoot == null
+                                    ? "COMPLETE native parser manifest universe"
+                                    : "COMPLETE Tonglian Parquet manifest universe",
                             "factorReady",
                             false),
                     CliOutput.Profile.JOB_DEFINITION,
@@ -118,5 +120,15 @@ public final class FormalL2DailyCommands implements CliCommandFamily {
                         false),
                 CliOutput.Profile.JOB_DEFINITION,
                 true);
+    }
+
+    private static Path optionalTonglianRoot(Map<String, String> options, Set<String> required) {
+        String root = options.get("--tonglian-parquet-root");
+        var keys = new HashSet<>(options.keySet());
+        keys.remove("--tonglian-parquet-root");
+        if (!keys.equals(required) || root != null && root.isBlank())
+            throw new IllegalArgumentException(
+                    "Expected " + required + " with optional --tonglian-parquet-root PATH");
+        return root == null ? null : Path.of(root);
     }
 }

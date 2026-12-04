@@ -159,17 +159,23 @@ public final class FormalL2DailyFeaturesIngestion {
     /** Publish rows emitted by the native archive parser after verifying its daily manifest and aggregate hash. */
     public Evidence ingestNativeJsonlAndValidate(
             LocalDate day, Path outputRoot, BooleanSupplier cancelled) throws Exception {
+        return ingestNativeJsonlAndValidate(day, outputRoot, null, cancelled);
+    }
+
+    public Evidence ingestNativeJsonlAndValidate(
+            LocalDate day, Path outputRoot, Path tonglianParquetRoot, BooleanSupplier cancelled)
+            throws Exception {
         Objects.requireNonNull(day);
         Objects.requireNonNull(outputRoot);
         Objects.requireNonNull(cancelled);
-        var sourceDay = L2NativeDailyFeaturesJsonlSource.inspect(outputRoot, day);
+        var sourceDay = L2NativeDailyFeaturesJsonlSource.inspect(outputRoot, day, tonglianParquetRoot);
         var expected = sourceDay.rows();
         if (expected.size() > MAX_DAY_ROWS)
             throw new IOException("Formal L2 day exceeds its row bound");
 
         var scope = new IntervalLockStore.Scope(TABLE, day, day);
         var runId = "native-l2-jsonl-" + UUID.randomUUID();
-        var lease = acquire(runId, scope, L2NativeDailyFeaturesJsonlSource.READER_VERSION);
+        var lease = acquire(runId, scope, sourceDay.readerVersion());
         if (lease == null)
             throw new IllegalStateException("Formal L2 date is owned by another writer");
         boolean sendStarted = false, verified = false;
@@ -214,7 +220,7 @@ public final class FormalL2DailyFeaturesIngestion {
                             expected,
                             missing.size(),
                             finalFrontier,
-                            L2NativeDailyFeaturesJsonlSource.READER_VERSION);
+                            sourceDay.readerVersion());
             verified = true;
             return result;
         } finally {
@@ -230,6 +236,12 @@ public final class FormalL2DailyFeaturesIngestion {
     public Reconciliation reconcileNativeJsonlInDoubt(
             LocalDate day, Path outputRoot, String priorRunId, BooleanSupplier cancelled)
             throws Exception {
+        return reconcileNativeJsonlInDoubt(day, outputRoot, null, priorRunId, cancelled);
+    }
+
+    public Reconciliation reconcileNativeJsonlInDoubt(
+            LocalDate day, Path outputRoot, Path tonglianParquetRoot,
+            String priorRunId, BooleanSupplier cancelled) throws Exception {
         Objects.requireNonNull(day);
         Objects.requireNonNull(outputRoot);
         Objects.requireNonNull(priorRunId);
@@ -243,7 +255,7 @@ public final class FormalL2DailyFeaturesIngestion {
             throw new IllegalStateException(
                     "Exact-readback recovery requires the prior run's in-doubt date lease");
 
-        var sourceDay = L2NativeDailyFeaturesJsonlSource.inspect(outputRoot, day);
+        var sourceDay = L2NativeDailyFeaturesJsonlSource.inspect(outputRoot, day, tonglianParquetRoot);
         var expected = sourceDay.rows();
         if (expected.size() > MAX_DAY_ROWS)
             throw new IOException("Formal L2 day exceeds its row bound");

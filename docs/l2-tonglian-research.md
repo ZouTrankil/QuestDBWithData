@@ -103,6 +103,8 @@ done
 
 输出按 `YYYYMMDD` 分目录。每个目录有 `l2_daily_features.jsonl`、`manifest.json` 和 `errors.jsonl`。业务键为交易日和证券。一行包含原 110 个字段，解析器版本为 `tonglian_parquet_v1`。本地文件供研究回读。
 
+需要补入 QuestDB 正式表时，按[正式导入流程](l2-native-parquet-ingestion.md#离线归档的-jsonl-也能导入)提交当天结果和原始 Parquet 清单。
+
 程序核对结果的业务键、字段和来源稳定性后原子发布。清单记录输入摘要、计算指纹、结果摘要、证券覆盖和分段耗时。重跑只复用计算指纹及摘要匹配的完整日。出现拒收证券时保留 `PARTIAL` 和错误明细。
 
 Linux 上长时间运行可由独立的 `systemd` 用户服务启动上述循环，让批任务和桌面应用使用不同进程组。可用 `-Pl2DailyGcLog=/绝对路径/当天.gc.log` 保留 GC 日志。系统内存包含 JVM 堆、原生缓冲和文件缓存，观察进程峰值和系统内存压力时也要计入这些开销。
