@@ -18,7 +18,9 @@ import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,9 +65,16 @@ final class CboeIndexCollector {
             LocalDate through,
             Path frozenReceipt)
             throws Exception {
-        requireClosed(through, Clock.systemUTC());
         LocalDate from = LocalDate.parse(env.getRequiredProperty("app.market-data.history-start"));
         if (through.isBefore(from)) throw new IllegalArgumentException("指数窗口倒置");
+        var newYork = ZonedDateTime.now(ZoneId.of("America/New_York"));
+        // 收盘后的当日补数只取单日官方历史原件，解析仍要求原件包含截止日。
+        if (frozenReceipt != null
+                || !from.equals(through)
+                || !through.equals(newYork.toLocalDate())
+                || newYork.toLocalTime().isBefore(LocalTime.of(16, 15))) {
+            requireClosed(through, Clock.systemUTC());
+        }
         root = root.toAbsolutePath().normalize();
         URI uri = sourceUri(env);
         Files.createDirectories(root);

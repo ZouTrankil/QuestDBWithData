@@ -16,7 +16,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 
-/** D016 mapping for the externally owned etf_share table; isolated D016 objects only. */
+/** ETF 份额的来源字段、交易日和物理布局。 */
 public final class EtfShareDataset {
     public static final int MAX_ROWS_PER_DATE = 5997;
     public static final String ISOLATED_PREFIX = "java_d016_etf_share_";
@@ -153,6 +153,12 @@ public final class EtfShareDataset {
         DatasetDefinition.identifier(table);
         if (!table.startsWith(ISOLATED_PREFIX) || table.length() <= ISOLATED_PREFIX.length())
             throw new IllegalStateException("D016 execution requires java_d016_etf_share_<suffix>");
+    }
+
+    public static void requireExecutionTable(String table, CnTradeDateLayout layout) {
+        // 正式表沿用 timestamp 布局。只有独立隔离表可以用 trade_date 布局。
+        if ("etf_share".equals(table) && layout == CnTradeDateLayout.LEGACY_V1) return;
+        requireIsolatedTable(table);
     }
 
     public static Instant requireObservation(Instant observation) {

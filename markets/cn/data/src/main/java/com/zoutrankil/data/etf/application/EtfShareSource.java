@@ -42,6 +42,7 @@ public final class EtfShareSource {
     public static final int MAX_REQUESTS_PER_DATE = 3;
     public static final int MAX_EVIDENCE_BYTES = 32 * 1024 * 1024;
     public static final List<String> REQUESTED_MARKETS = List.of("SH", "SZ", "O");
+    private static final List<String> EXCHANGE_MARKETS = List.of("SH", "SZ");
     public static final List<String> FIELDS = EtfShareMapper.SOURCE_FIELDS;
     public static final PageContract CONTRACT =
             new PageContract(
@@ -75,6 +76,14 @@ public final class EtfShareSource {
 
     public SyncJobRunner.Page<EtfShare> fetch(
             LocalDate date, Instant observedAt, BooleanSupplier cancelled) throws Exception {
+        return fetch(date, observedAt, cancelled, false);
+    }
+
+    SyncJobRunner.Page<EtfShare> fetch(
+            LocalDate date, Instant observedAt, BooleanSupplier cancelled, boolean exchangeOnly)
+            throws Exception {
+        // 资金流页面只消费沪深行情。显式沪深作业按这两个分区出具来源回执。
+        var markets = exchangeOnly ? EXCHANGE_MARKETS : REQUESTED_MARKETS;
         Objects.requireNonNull(date);
         Objects.requireNonNull(cancelled);
         EtfShareDataset.requireObservation(observedAt);
@@ -84,7 +93,7 @@ public final class EtfShareSource {
         var allRows = new ArrayList<Map<String, JsonNode>>();
         try {
             var fetcher = pages.fetcher(CONTRACT, cancelled);
-            for (String market : REQUESTED_MARKETS) {
+            for (String market : markets) {
                 if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted())
                     throw new CancellationException("fund_share market slice cancelled");
                 var parameters = new LinkedHashMap<String, Object>();
@@ -133,11 +142,11 @@ public final class EtfShareSource {
             }
             throw failure;
         }
-        if (captures.size() != REQUESTED_MARKETS.size()
+        if (captures.size() != markets.size()
                 || allRows.size() > MAX_ROWS_PER_DATE
                 || allRows.size() != captures.stream().mapToInt(MarketCapture::rows).sum())
             throw new IllegalStateException(
-                    "fund_share did not produce exactly three complete bounded market responses");
+                    "fund_share did not produce all requested bounded market responses");
 
         allRows.sort(Comparator.comparing(row -> row.get("ts_code").asText()));
         var typed = new ArrayList<EtfShare>();
@@ -266,6 +275,8 @@ public final class EtfShareSource {
         }
         if (total > MAX_ROWS_PER_DATE || total != proof.path("returnedRows").asInt(-1))
             throw new IllegalStateException("etf_share receipt row totals differ");
+        // 原发送按所有市场的证券代码排序，重开时保持同一批次顺序和摘要。
+        normalized.sort(Comparator.comparing(EtfShare::tsCode).thenComparing(EtfShare::tradeDate));
         return new SyncJobRunner.Page<>(
                 normalized,
                 expectedFingerprint,

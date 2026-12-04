@@ -1,0 +1,12 @@
+[Unit]
+Description=QuestDB A 股基础数据夜间同步
+After=questdb.service
+Requires=questdb.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@ROOT@
+Environment="JAVA_HOME=@JAVA@"
+ExecStart=/usr/bin/python3 "@ROOT@/deploy/cn-nightly/run.py"
+TimeoutStartSec=infinity
+UMask=0077

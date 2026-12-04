@@ -1,7 +1,6 @@
 package com.zoutrankil.data.etf.application;
 
 import com.zoutrankil.data.calendar.storage.ExchangeCalendarReadRepository;
-import com.zoutrankil.data.domain.DatasetDefinition;
 import com.zoutrankil.data.domain.SyncJobDefinition;
 import com.zoutrankil.data.domain.SyncJobDefinition.Mode;
 import com.zoutrankil.data.domain.SyncRequestIdentity;
@@ -11,6 +10,7 @@ import com.zoutrankil.data.domain.fund.EtfShareKey;
 import com.zoutrankil.data.etf.domain.EtfTargetRange;
 import com.zoutrankil.data.etf.mapper.EtfShareMapper;
 import com.zoutrankil.data.etf.port.EtfShareTarget;
+import com.zoutrankil.data.etf.port.EtfShareWriteSession;
 import com.zoutrankil.data.etf.port.EtfTarget;
 import com.zoutrankil.data.etf.port.EtfWriteSession;
 import com.zoutrankil.data.repository.SyncRunLedger;
@@ -34,11 +34,12 @@ import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Explicit bounded plan/run/resume/status owner for the externally owned etf_share table. */
+/** 编排 ETF 份额的窗口计划、写入和原请求恢复。 */
 @Service
 public final class EtfShareJobService {
     public static final String ISOLATED_TABLE_PREFIX = EtfShareDataset.ISOLATED_PREFIX;
@@ -122,7 +123,7 @@ public final class EtfShareJobService {
         this.target = Objects.requireNonNull(target);
         this.ledgerPath = ledgerPath.toAbsolutePath().normalize();
         String table = target.tableName();
-        requireIsolatedTableName(table);
+        EtfShareDataset.requireExecutionTable(table, layout);
         this.table = table;
     }
 
@@ -130,14 +131,15 @@ public final class EtfShareJobService {
         return table;
     }
 
-    public static void requireIsolatedTableName(String table) {
-        DatasetDefinition.identifier(table);
-        EtfShareDataset.requireIsolatedTable(table);
+    public String targetId() throws Exception {
+        return target.targetId();
     }
 
-    public String targetId() throws Exception {
-        requireIsolatedTableName(table);
-        return target.targetId();
+    private void requireBoundedFormalMode(Mode mode) {
+        // 旧正式表没有 Java 增量基线，只执行显式范围或恢复该范围的原请求。
+        if ("etf_share".equals(table) && mode != Mode.BACKFILL && mode != Mode.RECONCILE)
+            throw new IllegalArgumentException(
+                    "Formal etf_share refresh requires bounded BACKFILL or RECONCILE");
     }
 
     /** Builds a frozen daily plan. Incremental uses receipt-backed coverage and a five-day revision overlap. */
@@ -147,6 +149,18 @@ public final class EtfShareJobService {
             LocalDate requestedThrough,
             LocalDate logicalDate)
             throws Exception {
+        return plan(requestedMode, bootstrapFrom, requestedThrough, logicalDate, false);
+    }
+
+    public Plan plan(
+            Mode requestedMode,
+            LocalDate bootstrapFrom,
+            LocalDate requestedThrough,
+            LocalDate logicalDate,
+            boolean exchangeOnly)
+            throws Exception {
+        requireBoundedFormalMode(requestedMode);
+        requireExchangeTarget(exchangeOnly);
         Objects.requireNonNull(logicalDate, "Frozen etf_share logical date required");
         if (requestedThrough != null && requestedThrough.isAfter(logicalDate))
             throw new IllegalArgumentException("etf_share --to exceeds logical date");
@@ -155,7 +169,10 @@ public final class EtfShareJobService {
         LocalDate requestedLimit = requestedThrough == null ? logicalDate : requestedThrough;
         LocalDate resolvedThrough = DailySyncEndDate.resolve(requestedLimit, sourceNow);
         if (resolvedThrough.isAfter(logicalDate)) resolvedThrough = logicalDate;
-        SyncJobDefinition definition = EtfShareSyncJobOwner.forLayout(layout.schemaVersion());
+        SyncJobDefinition definition =
+                exchangeOnly
+                        ? EtfShareSyncJobOwner.EXCHANGE_DEFINITION
+                        : EtfShareSyncJobOwner.forLayout(layout.schemaVersion());
         Mode mode = requestedMode == null ? definition.defaultMode() : requestedMode;
         if (!definition.supportedModes().contains(mode))
             throw new IllegalArgumentException("Unsupported etf_share mode");
@@ -298,14 +315,41 @@ public final class EtfShareJobService {
 
     private FrozenRunRequest.Restored restore(String runId) throws Exception {
         var saved = SyncRunLedger.openReadOnly(ledgerPath).getRun(Objects.requireNonNull(runId));
-        if (saved == null || !EtfShareSyncJobOwner.DEFINITION.jobId().equals(saved.jobId()))
-            throw new IllegalArgumentException("原记录不是 ETF 份额任务");
+        if (saved == null) throw new IllegalArgumentException("原记录不是 ETF 份额任务");
         return FrozenRunRequest.restore(
-                ledgerPath, runId, EtfShareSyncJobOwner.definition(saved.jobVersion()));
+                ledgerPath,
+                runId,
+                EtfShareSyncJobOwner.definition(saved.jobId(), saved.jobVersion()));
+    }
+
+    private void requireExchangeTarget(boolean exchangeOnly) {
+        if (exchangeOnly && !"etf_share".equals(table))
+            throw new IllegalArgumentException("沪深份额补数需要显式绑定正式 etf_share 表");
     }
 
     public SyncJobRunner.Result run(Plan plan) throws Exception {
         return execute("etf-share-" + UUID.randomUUID(), null, plan);
+    }
+
+    public Map<String, Object> reconcile(String runId, Path writerLog) throws Exception {
+        return EtfRunRecovery.reconcile(
+                ledgerPath,
+                runId,
+                writerLog,
+                target,
+                new EtfRunRecovery.Contract<>(
+                        "etf_share",
+                        "etf-share",
+                        (job, version) -> {
+                            if (!EtfShareSyncJobOwner.DEFINITION.jobId().equals(job))
+                                throw new IllegalArgumentException("恢复入口要求原三分区份额作业");
+                            return EtfShareSyncJobOwner.definition(version);
+                        },
+                        EtfShareTarget::writerForFrozenVersion,
+                        EtfShareSource::reopen,
+                        port -> ((EtfShareWriteSession.Recovery) port).settledWalVersion(),
+                        EtfShareDataset.MAX_ROWS_PER_DATE + 1,
+                        true));
     }
 
     public SyncJobRunner.Result resume(String priorRunId) throws Exception {
@@ -350,9 +394,16 @@ public final class EtfShareJobService {
 
     private SyncJobRunner.Result execute(String runId, String priorRunId, Plan plan)
             throws Exception {
-        var expected = EtfShareSyncJobOwner.definition(plan.request().definition().version());
-        if (!plan.request().definition().equals(expected)
+        requireBoundedFormalMode(plan.request().mode());
+        var definition = plan.request().definition();
+        var expected = EtfShareSyncJobOwner.definition(definition.jobId(), definition.version());
+        boolean exchangeOnly = expected.equals(EtfShareSyncJobOwner.EXCHANGE_DEFINITION);
+        requireExchangeTarget(exchangeOnly);
+        EtfShareDataset.requireExecutionTable(
+                table, CnTradeDateLayout.fromVersion(expected.datasetVersion()));
+        if (!definition.equals(expected)
                 || priorRunId == null
+                        && !exchangeOnly
                         && !expected.equals(EtfShareSyncJobOwner.forLayout(layout.schemaVersion()))
                 || !plan.targetId().equals(plan.request().parameters().get("targetId"))
                 || !plan.targetId().equals(targetId()))

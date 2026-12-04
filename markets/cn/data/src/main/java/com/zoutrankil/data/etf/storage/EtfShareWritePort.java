@@ -27,8 +27,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 
-/** Bounded WAL writer and full-row isolated readback for the provider's nullable extension fields. */
-public final class EtfShareWritePort implements EtfShareWriteSession.Versioned {
+/** 按批写 WAL，并回读完整业务键和字段值。 */
+public final class EtfShareWritePort
+        implements EtfShareWriteSession.Versioned, EtfShareWriteSession.Recovery {
     public static final int MAX_BATCH_ROWS = 250;
     public static final int MAX_BATCH_BYTES = 1024 * 1024;
     public static final int MAX_ROWS_PER_DATE = EtfShareDataset.MAX_ROWS_PER_DATE;
@@ -78,10 +79,9 @@ public final class EtfShareWritePort implements EtfShareWriteSession.Versioned {
             CnTradeDateLayout layout) {
         this.layout = Objects.requireNonNull(layout);
         this.dateColumn = layout.physicalDateColumn("etf_share");
-        EtfShareDataset.requireIsolatedTable(table);
+        EtfShareDataset.requireExecutionTable(table, layout);
         if (expectedTargetId == null || !expectedTargetId.matches("static-v2-[0-9a-f]{64}"))
-            throw new IllegalArgumentException(
-                    "Frozen isolated etf_share target identity required");
+            throw new IllegalArgumentException("Frozen etf_share target identity required");
         this.table = table;
         this.expectedTargetId = expectedTargetId;
         this.jdbc = new JdbcTemplate(Objects.requireNonNull(jdbc).getDataSource());
@@ -227,6 +227,24 @@ public final class EtfShareWritePort implements EtfShareWriteSession.Versioned {
     public boolean walSettled() {
         requireExpectedTarget();
         return QuestDbWriteChecks.walSettled(jdbc, table);
+    }
+
+    @Override
+    public long settledWalVersion() {
+        if (!walSettled())
+            throw new IllegalStateException("etf_share recovery requires settled WAL");
+        var rows =
+                jdbc.queryForList(
+                        "SELECT suspended,writerTxn,sequencerTxn FROM wal_tables() WHERE name=?",
+                        table);
+        if (rows.size() != 1
+                || !Boolean.FALSE.equals(rows.getFirst().get("suspended"))
+                || !(rows.getFirst().get("writerTxn") instanceof Number applied)
+                || !(rows.getFirst().get("sequencerTxn") instanceof Number sequenced)
+                || applied.longValue() != sequenced.longValue())
+            throw new IllegalStateException("etf_share recovery WAL changed");
+        requireExpectedTarget();
+        return applied.longValue();
     }
 
     @Override

@@ -39,4 +39,17 @@ class EtfShareVersionedContractTest {
                         EtfShareDataset.createIsolatedTableSql(
                                 "etf_share", CnTradeDateLayout.TRADE_DATE_V2));
     }
+
+    @Test
+    void formalExecutionOnlyAcceptsTheExistingV1Layout() {
+        EtfShareDataset.requireExecutionTable("etf_share", CnTradeDateLayout.LEGACY_V1);
+        assertThrows(
+                IllegalStateException.class,
+                () ->
+                        EtfShareDataset.requireExecutionTable(
+                                "etf_share", CnTradeDateLayout.TRADE_DATE_V2));
+        assertThrows(
+                IllegalStateException.class,
+                () -> EtfShareDataset.createIsolatedTableSql("etf_share"));
+    }
 }

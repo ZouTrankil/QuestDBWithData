@@ -50,7 +50,7 @@ public class EtfShareReadRepository implements DatasetImplementation {
             QuestDbBoundedReader reader, String table, CnTradeDateLayout layout) {
         this.layout = Objects.requireNonNull(layout);
         this.reader = Objects.requireNonNull(reader);
-        EtfShareDataset.requireIsolatedTable(table);
+        EtfShareDataset.requireExecutionTable(table, layout);
         this.table = table;
     }
 
@@ -61,7 +61,9 @@ public class EtfShareReadRepository implements DatasetImplementation {
 
     @Override
     public DatasetDefinition definition(int version) {
-        return EtfShareDataset.definition(table, CnTradeDateLayout.fromVersion(version));
+        var requestedLayout = CnTradeDateLayout.fromVersion(version);
+        EtfShareDataset.requireExecutionTable(table, requestedLayout);
+        return EtfShareDataset.definition(table, requestedLayout);
     }
 
     public DatasetReadPage<EtfShare> findByKey(EtfShareKey key) {

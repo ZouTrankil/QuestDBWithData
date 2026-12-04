@@ -142,6 +142,12 @@ public final class MarginSecsWritePort implements MarginSecsWriteSession {
         requireTarget();
         var predicates = new ArrayList<String>();
         var args = new ArrayList<Object>();
+        var from =
+                keys.stream().map(MarginSecsKey::tradeDate).min(LocalDate::compareTo).orElseThrow();
+        var to =
+                keys.stream().map(MarginSecsKey::tradeDate).max(LocalDate::compareTo).orElseThrow();
+        args.add(micros(from));
+        args.add(micros(to.plusDays(1)));
         for (var key : keys) {
             predicates.add("(trade_date=cast(? AS TIMESTAMP) AND ts_code=?)");
             args.add(micros(key.tradeDate()));
@@ -150,9 +156,10 @@ public final class MarginSecsWritePort implements MarginSecsWriteSession {
         var rows =
                 jdbc.query(
                         select()
-                                + " WHERE "
+                                // 日期区间走分区扫描，区间内仍逐对匹配日期和证券。
+                                + " WHERE trade_date>=cast(? AS TIMESTAMP) AND trade_date<cast(? AS TIMESTAMP) AND ("
                                 + String.join(" OR ", predicates)
-                                + " ORDER BY trade_date,ts_code LIMIT "
+                                + ") ORDER BY trade_date,ts_code LIMIT "
                                 + (keys.size() + 1),
                         this::physical,
                         args.toArray());

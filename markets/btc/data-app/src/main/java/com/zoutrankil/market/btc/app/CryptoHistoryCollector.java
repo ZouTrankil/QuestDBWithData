@@ -71,6 +71,19 @@ final class CryptoHistoryCollector {
     }
 
     void run(LocalDate through) throws Exception {
+        var from = LocalDate.parse(env.getRequiredProperty("app.crypto-data.history-start"));
+        if (!from.equals(from.withDayOfMonth(1)))
+            throw new IllegalArgumentException("BTC 历史从整月第一天开始");
+        run(from, through, false, false);
+    }
+
+    void runBounded(LocalDate from, LocalDate through, boolean retryArchiveGaps) throws Exception {
+        run(from, through, true, retryArchiveGaps);
+    }
+
+    private void run(LocalDate from, LocalDate through, boolean bounded, boolean retryArchiveGaps)
+            throws Exception {
+        if (through.isBefore(from)) throw new IllegalArgumentException("BTC 日期窗口倒置");
         Files.createDirectories(root);
         try (var channel =
                         FileChannel.open(
@@ -122,17 +135,39 @@ final class CryptoHistoryCollector {
                     }
                 if (!tasks(db, "phase='PUBLISHING'").isEmpty())
                     throw new IllegalStateException("BTC 原发布未核对，禁止自动重发");
-                plan(
-                        db,
-                        LocalDate.parse(env.getRequiredProperty("app.crypto-data.history-start")),
-                        through);
+                planBounded(db, from, through, YearMonth.now(ZoneOffset.UTC));
                 Files.deleteIfExists(root.resolve("stop.request"));
+                var retried = new HashSet<String>();
                 while (true) {
                     if (Files.exists(root.resolve("stop.request"))) {
                         status(db, budget, "STOPPED", null);
                         return;
                     }
                     var work = tasks(db, "phase IN ('PLANNED','FETCHED')");
+                    if (bounded) {
+                        // 显式补数只处理整个区间都在请求内的任务。
+                        work =
+                                work.stream()
+                                        .filter(
+                                                task ->
+                                                        !task.from().isBefore(from)
+                                                                && !task.through().isAfter(through))
+                                        .toList();
+                    }
+                    if (retryArchiveGaps && work.isEmpty())
+                        work =
+                                tasks(db, "phase='FAILED_SOURCE' AND source='BINANCE_DAY'").stream()
+                                        .filter(
+                                                task ->
+                                                        task.from().equals(task.through())
+                                                                && !task.from().isBefore(from)
+                                                                && !task.through().isAfter(through)
+                                                                && task.proof() != null
+                                                                && task.proof()
+                                                                        .startsWith(
+                                                                                "SourceStatusException: 来源 HTTP 404：")
+                                                                && !retried.contains(task.id()))
+                                        .toList();
                     if (work.isEmpty()) {
                         status(
                                 db,
@@ -147,7 +182,84 @@ final class CryptoHistoryCollector {
                     status(db, budget, "WORKING", task.id());
                     FrozenHttpSource.Response response;
                     String proof;
-                    if (task.phase().equals("FETCHED")) {
+                    if (task.phase().equals("FAILED_SOURCE")) {
+                        retried.add(task.id());
+                        // 官方日归档未发布时，保留旧失败证据并冻结两份独立的 REST 原件。
+                        try {
+                            var hourly =
+                                    get(
+                                            source,
+                                            "binance",
+                                            BinanceFrozenRestDay.request(
+                                                    task.symbol(),
+                                                    task.instrument(),
+                                                    task.from(),
+                                                    "1h"),
+                                            task.symbol(),
+                                            2 * 1024 * 1024,
+                                            budget,
+                                            db);
+                            var daily =
+                                    get(
+                                            source,
+                                            "binance",
+                                            BinanceFrozenRestDay.request(
+                                                    task.symbol(),
+                                                    task.instrument(),
+                                                    task.from(),
+                                                    "1d"),
+                                            task.symbol(),
+                                            2 * 1024 * 1024,
+                                            budget,
+                                            db);
+                            response = hourly;
+                            proof =
+                                    JSON.writeValueAsString(
+                                            Map.of(
+                                                    "sourceFormat", BinanceFrozenRestDay.FORMAT,
+                                                    "sourceUrl", hourly.sourceUrl(),
+                                                    "requestedFrom", task.from().toString(),
+                                                    "requestedThrough", task.through().toString(),
+                                                    "archiveFailure", task.proof(),
+                                                    "nativeDaily",
+                                                            Map.of(
+                                                                    "raw",
+                                                                    daily.path().toString(),
+                                                                    "sha256",
+                                                                    daily.sha256(),
+                                                                    "observedAt",
+                                                                    daily.observedAt().toString(),
+                                                                    "sourceUrl",
+                                                                    daily.sourceUrl())));
+                            BinanceFrozenRestDay.read(
+                                    root,
+                                    Files.readAllBytes(hourly.path()),
+                                    hourly.sha256(),
+                                    hourly.observedAt(),
+                                    task.symbol(),
+                                    task.instrument(),
+                                    task.from(),
+                                    task.through(),
+                                    proof);
+                        } catch (Exception unavailable) {
+                            Path errors = root.resolve("source-errors");
+                            Files.createDirectories(errors);
+                            Files.write(
+                                    errors.resolve(UUID.randomUUID() + ".json"),
+                                    JSON.writeValueAsBytes(
+                                            Map.of(
+                                                    "taskId",
+                                                    task.id(),
+                                                    "archiveFailure",
+                                                    task.proof(),
+                                                    "restFailure",
+                                                    unavailable.toString())),
+                                    StandardOpenOption.CREATE_NEW);
+                            status(db, budget, "REST_SOURCE_GAP", task.id());
+                            continue;
+                        }
+                        update(db, task, "FETCHED", response, proof);
+                    } else if (task.phase().equals("FETCHED")) {
                         response =
                                 new FrozenHttpSource.Response(
                                         Path.of(task.raw()),
@@ -751,6 +863,12 @@ final class CryptoHistoryCollector {
             throws Exception {
         if (!from.equals(from.withDayOfMonth(1)) || through.isBefore(from))
             throw new IllegalArgumentException("BTC 历史从整月第一天开始");
+        planBounded(db, from, through, current);
+    }
+
+    static void planBounded(Connection db, LocalDate from, LocalDate through, YearMonth current)
+            throws Exception {
+        if (through.isBefore(from)) throw new IllegalArgumentException("BTC 日期窗口倒置");
         var existing = tasks(db, "1=1");
         for (var task : existing)
             if (!Set.of("BINANCE_MONTH", "BINANCE_DAY", "BYBIT_MONTH").contains(task.source())
@@ -761,7 +879,8 @@ final class CryptoHistoryCollector {
                 month = month.minusMonths(1))
             for (String symbol : List.of("BTCUSDT", "ETHUSDT"))
                 for (String instrument : List.of("SPOT", "USDT_PERPETUAL")) {
-                    var start = month.atDay(1);
+                    // 显式窗口可以从月中起步。首月只登记指定日期，保护原任务范围。
+                    var start = month.equals(YearMonth.from(from)) ? from : month.atDay(1);
                     var end = month.atEndOfMonth();
                     if (end.isAfter(through)) end = through;
                     for (var window : unplanned(existing, "BYBIT", symbol, instrument, start, end))

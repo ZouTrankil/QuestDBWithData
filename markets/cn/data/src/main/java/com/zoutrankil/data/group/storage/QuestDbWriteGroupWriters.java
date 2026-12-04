@@ -10,6 +10,7 @@ import com.zoutrankil.data.domain.fund.EtfFactorKey;
 import com.zoutrankil.data.domain.fund.EtfPortfolio;
 import com.zoutrankil.data.domain.fund.EtfPortfolioKey;
 import com.zoutrankil.data.domain.fund.EtfShare;
+import com.zoutrankil.data.domain.fund.EtfShareDataset;
 import com.zoutrankil.data.domain.fund.EtfShareKey;
 import com.zoutrankil.data.domain.stock.basic.ExchangeCalendar;
 import com.zoutrankil.data.domain.stock.basic.StockBasicSnapshot;
@@ -136,12 +137,14 @@ public final class QuestDbWriteGroupWriters implements WriteGroupWriters {
 
     @Override
     public EtfWriteSession<EtfShare, EtfShareKey> etfShare(String table, String targetId) {
-        return new EtfShareWritePort(table, targetId, jdbc, questdb);
+        return etfShare(table, targetId, 1);
     }
 
     @Override
     public EtfWriteSession<EtfShare, EtfShareKey> etfShare(
             String table, String targetId, int version) {
+        // 写入组没有正式份额补数的显式日期入口，继续只写隔离目标。
+        EtfShareDataset.requireIsolatedTable(table);
         return new EtfShareWritePort(
                 table, targetId, jdbc, questdb, CnTradeDateLayout.fromVersion(version));
     }

@@ -8,4 +8,8 @@ public interface EtfShareWriteSession extends EtfWriteSession<EtfShare, EtfShare
     interface Versioned extends EtfShareWriteSession {
         int datasetVersion();
     }
+
+    interface Recovery extends EtfShareWriteSession {
+        long settledWalVersion();
+    }
 }

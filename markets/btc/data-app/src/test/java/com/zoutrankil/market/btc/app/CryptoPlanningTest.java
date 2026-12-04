@@ -38,6 +38,27 @@ class CryptoPlanningTest {
     }
 
     @Test
+    void boundedBackfillStartsMidMonthAndDoesNotReserveEarlierDates() throws Exception {
+        try (var db = queue()) {
+            var from = LocalDate.parse("2026-11-14");
+            var through = LocalDate.parse("2026-11-30");
+            CryptoHistoryCollector.planBounded(db, from, through, YearMonth.of(2026, 12));
+            var tasks = snapshot(db);
+            assertEquals(72, tasks.size());
+            assertTrue(
+                    tasks.stream()
+                            .allMatch(
+                                    row ->
+                                            row.get(4).compareTo(from.toString()) >= 0
+                                                    && row.get(5).compareTo(through.toString())
+                                                            <= 0));
+            assertTrue(tasks.stream().noneMatch(row -> row.get(1).equals("BINANCE_MONTH")));
+            CryptoHistoryCollector.planBounded(db, from, through, YearMonth.of(2026, 12));
+            assertEquals(tasks, snapshot(db));
+        }
+    }
+
+    @Test
     void extendingPartialMonthOnlyAddsEightUnseenDayTasksAndPreservesAllOriginalValues()
             throws Exception {
         try (var db = queue()) {

@@ -153,6 +153,18 @@ public final class MoneyflowThsWritePort implements MoneyflowThsWriteSession {
         requireTarget();
         var clauses = new ArrayList<String>();
         var args = new ArrayList<Object>();
+        var from =
+                keys.stream()
+                        .map(MoneyflowThsKey::tradeDate)
+                        .min(LocalDate::compareTo)
+                        .orElseThrow();
+        var to =
+                keys.stream()
+                        .map(MoneyflowThsKey::tradeDate)
+                        .max(LocalDate::compareTo)
+                        .orElseThrow();
+        args.add(micros(from));
+        args.add(micros(to.plusDays(1)));
         for (var key : keys) {
             clauses.add("(ts_code=? AND trade_date=cast(? AS TIMESTAMP))");
             args.add(key.tsCode());
@@ -161,9 +173,10 @@ public final class MoneyflowThsWritePort implements MoneyflowThsWriteSession {
         var result =
                 jdbc.query(
                         select()
-                                + " WHERE "
+                                // 日期区间走分区扫描，区间内仍逐对匹配日期和证券。
+                                + " WHERE trade_date>=cast(? AS TIMESTAMP) AND trade_date<cast(? AS TIMESTAMP) AND ("
                                 + String.join(" OR ", clauses)
-                                + " ORDER BY trade_date,ts_code LIMIT "
+                                + ") ORDER BY trade_date,ts_code LIMIT "
                                 + (keys.size() + 1),
                         this::physical,
                         args.toArray());

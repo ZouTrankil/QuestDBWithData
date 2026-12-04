@@ -34,6 +34,7 @@ public final class EtfCommands implements CliCommandFamily {
                     "reconcile-etf-adj-job",
                     "plan-etf-share-job",
                     "run-etf-share-job",
+                    "reconcile-etf-share-job",
                     "plan-etf-factor-job",
                     "run-etf-factor-job",
                     "plan-etf-portfolio-job",
@@ -71,6 +72,17 @@ public final class EtfCommands implements CliCommandFamily {
     @Override
     public void execute(String command, Map<String, String> options) throws Exception {
         switch (command) {
+            case "reconcile-etf-share-job" -> {
+                if (etfShareService == null
+                        || !options.keySet().equals(Set.of("--run", "--writer-log")))
+                    throw new IllegalArgumentException(
+                            "Recovery requires --run RUN_ID --writer-log PATH");
+                CliOutput.printJson(
+                        etfShareService.reconcile(
+                                options.get("--run"), Path.of(options.get("--writer-log"))),
+                        CliOutput.Profile.JOB_DEFINITION,
+                        true);
+            }
             case "reconcile-etf-adj-job" -> {
                 if (etfAdjService == null
                         || !options.keySet().equals(Set.of("--run", "--writer-log")))
@@ -264,13 +276,14 @@ public final class EtfCommands implements CliCommandFamily {
                 }
                 if (etfShareService == null
                         || !options.keySet().containsAll(Set.of("--to", "--logical-date"))
-                        || !Set.of("--from", "--to", "--logical-date", "--mode", "--resume-from")
+                        || !Set.of("--from", "--to", "--logical-date", "--mode", "--markets")
                                 .containsAll(options.keySet()))
                     throw new IllegalArgumentException(
-                            "Explicit --to and --logical-date required; optional --from for bootstrap/backfill, --mode, and run-only --resume-from");
+                            "Explicit --to and --logical-date required; optional --from, --mode and --markets SH,SZ");
+                String markets = options.get("--markets");
+                if (markets != null && !markets.equals("SH,SZ"))
+                    throw new IllegalArgumentException("--markets only accepts SH,SZ");
                 boolean planOnly = command.equals("plan-etf-share-job");
-                if (planOnly && options.containsKey("--resume-from"))
-                    throw new IllegalArgumentException("Planning cannot resume a run");
                 var mode =
                         options.containsKey("--mode")
                                 ? Mode.valueOf(options.get("--mode").toUpperCase(Locale.ROOT))
@@ -282,7 +295,8 @@ public final class EtfCommands implements CliCommandFamily {
                                         ? LocalDate.parse(options.get("--from"))
                                         : null,
                                 LocalDate.parse(options.get("--to")),
-                                LocalDate.parse(options.get("--logical-date")));
+                                LocalDate.parse(options.get("--logical-date")),
+                                markets != null);
                 if (planOnly) {
                     CliOutput.printJson(
                             Map.of(
