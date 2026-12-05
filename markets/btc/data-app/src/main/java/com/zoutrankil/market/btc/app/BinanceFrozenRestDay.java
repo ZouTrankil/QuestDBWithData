@@ -26,6 +26,30 @@ final class BinanceFrozenRestDay {
 
     private BinanceFrozenRestDay() {}
 
+    static URI request(String symbol, String instrument, LocalDate day, String interval) {
+        String endpoint =
+                switch (instrument) {
+                    case "SPOT" -> "https://data-api.binance.vision/api/v3/klines";
+                    case "USDT_PERPETUAL" -> "https://fapi.binance.com/fapi/v1/klines";
+                    default -> throw new IllegalArgumentException("未知 Binance 行情产品");
+                };
+        long start = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
+        URI uri =
+                URI.create(
+                        endpoint
+                                + "?symbol="
+                                + symbol
+                                + "&interval="
+                                + interval
+                                + "&startTime="
+                                + start
+                                + "&endTime="
+                                + (start + 86400000L - 1)
+                                + "&limit=24");
+        requireUrl(uri.toString(), symbol, instrument, day, interval);
+        return uri;
+    }
+
     static boolean supports(String proof) throws Exception {
         return JSON.readTree(proof).path("sourceFormat").asText().equals(FORMAT);
     }

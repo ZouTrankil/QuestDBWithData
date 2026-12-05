@@ -57,6 +57,41 @@ class EtfShareVersionedLifecycleTest {
     }
 
     @Test
+    void formalShareRequiresAnExplicitBoundedModeForPlanningAndExecution() throws Exception {
+        var h = new Harness(root.resolve("formal.sqlite3"), CnTradeDateLayout.LEGACY_V1);
+        when(h.target.tableName()).thenReturn("etf_share");
+        var service = new EtfShareJobService(h.jobs, h.pages, h.calendars, h.target, h.path);
+        assertThrows(IllegalArgumentException.class, () -> service.plan(null, DAY, DAY, DAY));
+        var incremental = request(1, Mode.INCREMENTAL, DAY, DAY, DAY);
+        var plan = new EtfShareJobService.Plan(incremental, TARGET, null, DAY, null, null, true);
+        assertThrows(IllegalArgumentException.class, () -> service.run(plan));
+        verify(h.target, never()).targetId();
+        assertEquals(Mode.BACKFILL, service.plan(Mode.BACKFILL, DAY, DAY, DAY).request().mode());
+    }
+
+    @Test
+    void exchangePlanKeepsItsOwnFrozenJobAndRequiresTheFormalTable() throws Exception {
+        var h = new Harness(root.resolve("exchange.sqlite3"), CnTradeDateLayout.LEGACY_V1);
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> h.service.plan(Mode.BACKFILL, DAY, DAY, DAY, true));
+        when(h.target.tableName()).thenReturn("etf_share");
+        var service = new EtfShareJobService(h.jobs, h.pages, h.calendars, h.target, h.path);
+        var request = service.plan(Mode.BACKFILL, DAY, DAY, DAY, true).request();
+        assertEquals(EtfShareSyncJobOwner.EXCHANGE_DEFINITION, request.definition());
+        assertEquals(
+                List.of(EtfShareSyncJobOwner.DEFINITION, EtfShareSyncJobOwner.EXCHANGE_DEFINITION),
+                new EtfShareSyncJobOwner(1, "etf_share").syncJobDefinitions());
+        var ledger = new SyncRunLedger(h.path);
+        ledger.createRun("prior", null, TARGET, request);
+        ledger.transition("prior", 0, SyncRunState.FAILED, "{}");
+        var resumed = service.resume("prior");
+        assertEquals(SyncRunState.VERIFIED_EMPTY, resumed.state());
+        assertEquals(
+                ledger.getRun("prior").frozenJson(), ledger.getRun(resumed.runId()).frozenJson());
+    }
+
+    @Test
     void recoveryUsesTheOriginalVersionEvenWhenTheCurrentPlanVersionChanged() throws Exception {
         for (int original : List.of(1, 2)) {
             var configured =
@@ -219,7 +254,8 @@ class EtfShareVersionedLifecycleTest {
                     .thenAnswer(
                             invocation -> {
                                 int version = invocation.getArgument(1);
-                                return EtfShareSyncJobOwner.definition(version)
+                                return EtfShareSyncJobOwner.definition(
+                                                invocation.getArgument(0), version)
                                         .freeze(
                                                 invocation.getArgument(2),
                                                 invocation.getArgument(3),

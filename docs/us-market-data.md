@@ -96,6 +96,9 @@ FRED 需要本机代理时，配置 `app.market-data.fred-proxy-url`；留空时
 # FRED 三个指数序列；保留所有旧行及旧值，只写已确认缺失的键。
 .\gradlew.bat usMarketData --args='collect-fred --through 2026-10-16'
 
+# 从 FRED 公开图表 CSV 补数；保留原 CSV 和采集时间。
+.\gradlew.bat usMarketData --args='collect-fred --through 2026-10-16 --format csv'
+
 # 来源各自更新时，单独补已有观测的序列；不改变默认的三序列顺序。
 .\gradlew.bat usMarketData --args='collect-fred --through 2026-10-23 --series VIXCLS'
 
@@ -106,6 +109,10 @@ FRED 需要本机代理时，配置 `app.market-data.fred-proxy-url`；留空时
 .\gradlew.bat usMarketData --args='import-tiingo-daily --source var/market-data/probes/tiingo-spy-daily.response --symbol SPY --through 2026-10-16'
 .\gradlew.bat usMarketData --args='import-tiingo-minute --source var/market-data/probes/tiingo-spy-minute.response --symbol SPY --from 2026-01-02 --through 2026-01-02'
 ```
+
+补纽约当日的 FRED 观测时，选公开 CSV、显式指定一个序列，并将 `app.market-data.history-start` 设为当日。纽约 16:15 后，原文含当日观测才补写。
+
+CBOE VIX 当日补数也在纽约 16:15 后开放。将配置起点和截止日都设为当天，直接抓取官方历史 CSV，原件须包含当日收盘。
 
 有限写入先检查来源摘要、重复业务键和目标结构，再冻结规范化文件，复用 `SyncJobRunner` 登记意图及区间锁。完整键和值回读、WAL 结清后才写成功终态；未决发送保留原账本和锁。原始响应、规范化输入和运行回执保存在 `var/market-data/`。导入冻结响应成功只证明该响应中的键和值，不等于全市场来源已经齐备。
 

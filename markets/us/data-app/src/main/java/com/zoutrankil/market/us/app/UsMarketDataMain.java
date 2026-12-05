@@ -82,13 +82,26 @@ public final class UsMarketDataMain {
                                 Path.of(required(options, "hours-source"))));
             }
             case "collect-fred" -> {
-                if (!Set.of("through", "series").containsAll(options.keySet()))
+                if (!Set.of("through", "series", "format").containsAll(options.keySet()))
                     throw new IllegalArgumentException("未知 FRED 参数");
+                String format = options.getOrDefault("format", "json");
+                if (!Set.of("json", "csv").contains(format))
+                    throw new IllegalArgumentException("FRED --format 只接受 json 或 csv");
                 var selected = FredMacroCollector.selectedSeries(options.get("series"));
                 LocalDate through = LocalDate.parse(required(options, "through"));
-                if (!through.isBefore(LocalDate.now(ZoneId.of("America/New_York"))))
-                    throw new IllegalArgumentException("FRED 有限回补只使用已结束的纽约日期");
-                FredMacroCollector.collect(env, root, store, through, selected);
+                var newYork = ZonedDateTime.now(ZoneId.of("America/New_York"));
+                // 当日补数只接收盘后已公布的单系列、单日 CSV；原 JSON 日期规则照旧。
+                boolean publishedDay =
+                        "csv".equals(format)
+                                && selected.size() == 1
+                                && through.equals(newYork.toLocalDate())
+                                && !newYork.toLocalTime().isBefore(LocalTime.of(16, 15))
+                                && through.toString()
+                                        .equals(env.getProperty("app.market-data.history-start"));
+                if (!through.isBefore(newYork.toLocalDate()) && !publishedDay)
+                    throw new IllegalArgumentException("FRED 当日补数只接受收盘后的单系列单日公开 CSV");
+                FredMacroCollector.collect(
+                        env, root, store, through, selected, "csv".equals(format), publishedDay);
             }
             case "reconcile-stopped-submitted-frozen" -> {
                 if (!Set.of("run", "prepared-sha256", "stopped-evidence")

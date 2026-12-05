@@ -26,7 +26,7 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 
-/** Executes the frozen sequence of one-date, SH/SZ/O-partitioned requests. */
+/** 按冻结交易日和作业范围采集份额，保存逐日回执。 */
 public final class EtfShareSyncAdapter implements SyncJobRunner.Adapter<EtfShare, EtfShareKey> {
     private final EtfShareSource source;
     private final EtfShareTradingDates tradingDates;
@@ -103,10 +103,13 @@ public final class EtfShareSyncAdapter implements SyncJobRunner.Adapter<EtfShare
                         : 1;
         if (request == null
                 || !request.definition()
-                        .equals(EtfShareSyncJobOwner.definition(request.definition().version()))
+                        .equals(
+                                EtfShareSyncJobOwner.definition(
+                                        request.definition().jobId(),
+                                        request.definition().version()))
                 || !request.definition().datasetId().equals(EtfShareDataset.DEFINITION.datasetId())
                 || request.definition().datasetVersion() != portVersion
-                || !Set.of(Mode.INCREMENTAL, Mode.BACKFILL, Mode.RECONCILE).contains(request.mode())
+                || !request.definition().supportedModes().contains(request.mode())
                 || request.from() == null
                 || request.to() == null
                 || request.to().isAfter(request.logicalDate()))
@@ -167,11 +170,16 @@ public final class EtfShareSyncAdapter implements SyncJobRunner.Adapter<EtfShare
         var dates = decodeTradeDates(request);
         var evidence = new ArrayList<String>();
         int rows = 0;
+        boolean exchangeOnly =
+                request.definition().equals(EtfShareSyncJobOwner.EXCHANGE_DEFINITION);
         for (var date : dates) {
             if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted())
                 throw new CancellationException("etf_share date slice cancelled");
             Instant observedAt = Instant.parse((String) request.parameters().get("observedAt"));
-            var page = source.fetch(date, observedAt, cancelled);
+            var page =
+                    exchangeOnly
+                            ? source.fetch(date, observedAt, cancelled, true)
+                            : source.fetch(date, observedAt, cancelled);
             consumer.accept(page);
             rows = Math.addExact(rows, page.rows().size());
             evidence.add(page.responseEvidence());

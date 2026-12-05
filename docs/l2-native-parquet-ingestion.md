@@ -50,6 +50,12 @@ A 股数据应用（`markets/cn/data-app`）直接用 Java 读取本地 Parquet�
 
 导入还会检查三个 GMM 成交量占比的值域，超出 0 到 1（允许极小浮点误差）就拒绝整日。应保留异常来源并核对数据，不直接截断占比或跳过证券。
 
+从通联 Parquet 算出的日特征要额外传入原始 Parquet 根目录。导入会核对两份清单的摘要、当天完整证券和四类来源，再核对 JSONL 业务键及字段。只接受 `full` 范围的完整日。写入后等 WAL 落定，再逐字段读回。恢复未决写入时，`reconcile-formal-l2-jsonl-day` 也要带同一组来源路径。
+
+```sh
+./gradlew run --args='ingest-formal-l2-jsonl-day --date 2026-11-09 --source-root var/l2-research/tonglian-daily-features --tonglian-parquet-root var/l2-research/tonglian'
+```
+
 DFCF 离线计算遇到负的逐笔成交数量会拒绝该证券；原始扫描仍保留原值供排查。此检查不能追溯证明旧 JSONL 的输入有效，旧产物需要重算或另行核对来源。
 
 这些命令证明的是所选清单范围，不自动证明整个策略所需证券和日历都完整，因此成功也保留 `factorReady=false`。是否满足主策略输入要求，由调用方另外验收。

@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zoutrankil.data.domain.l2.L2DailyFeatureField;
 import com.zoutrankil.data.domain.l2.L2DailyFeatures;
-import com.zoutrankil.data.l2.mapper.L2DailyFeaturesMapper;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -24,7 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Read-only verifier for the complete daily JSONL emitted by l2DailyFeatureBatch. */
+/** 只读核验离线归档或通联 Parquet 算出的完整日特征。 */
 public final class L2NativeDailyFeaturesJsonlSource {
     public static final String READER_VERSION = "java-native-batch-jsonl-v1";
     private static final int MAX_MANIFEST_BYTES = 16 * 1024 * 1024;
@@ -42,8 +41,11 @@ public final class L2NativeDailyFeaturesJsonlSource {
             String schemaFingerprint,
             String rootIdentity,
             int sourceRows,
+            String readerVersion,
+            Map<Path, String> sourceEvidence,
             List<L2DailyFeatures> rows) {
         public Day {
+            sourceEvidence = Map.copyOf(sourceEvidence);
             rows = List.copyOf(rows);
         }
 
@@ -51,12 +53,20 @@ public final class L2NativeDailyFeaturesJsonlSource {
             if (!manifestSha256.equals(hashFile(manifestPath))
                     || !aggregateSha256.equals(hashFile(aggregatePath)))
                 throw new IOException("Native L2 JSONL source changed during formal ingestion");
+            for (var entry : sourceEvidence.entrySet()) {
+                if (!entry.getValue().equals(hashFile(entry.getKey())))
+                    throw new IOException("通联来源证据在入库期间发生变化 " + entry.getKey());
+            }
         }
     }
 
     private L2NativeDailyFeaturesJsonlSource() {}
 
     public static Day inspect(Path outputRoot, LocalDate day) throws Exception {
+        return inspect(outputRoot, day, null);
+    }
+
+    static Day inspect(Path outputRoot, LocalDate day, Path tonglianParquetRoot) throws Exception {
         Path root = outputRoot.toRealPath();
         Path dayRoot = root.resolve(day.format(DateTimeFormatter.BASIC_ISO_DATE));
         Path manifestPath = dayRoot.resolve("manifest.json");
@@ -70,7 +80,6 @@ public final class L2NativeDailyFeaturesJsonlSource {
         byte[] manifestBytes = Files.readAllBytes(manifestPath);
         String manifestSha256 = sha256(manifestBytes);
         JsonNode manifest = JSON.readTree(manifestBytes);
-        validateManifest(manifest, day);
         String parserVersion = requiredText(manifest, "parserVersion");
         String featureVersion = requiredText(manifest, "featureVersion");
         String aggregateSha256 = hashFile(aggregatePath);
@@ -78,6 +87,31 @@ public final class L2NativeDailyFeaturesJsonlSource {
             throw new IOException(
                     "Native L2 aggregate SHA-256 differs from its completion manifest");
 
+        // 通联按原始 Parquet 清单验证完整证券集合。旧归档仍核对每只证券的回执和摘要。
+        var tonglian = tonglianParquetRoot == null
+                ? null
+                : L2TonglianDailyFeaturesManifest.inspect(tonglianParquetRoot, dayRoot, day, manifest);
+        if (tonglian == null) validateManifest(manifest, day);
+        Map<String, String> rowHashes = tonglian == null ? nativeRowHashes(manifest) : Map.of();
+        Set<String> expectedSymbols = tonglian == null ? rowHashes.keySet() : tonglian.symbols();
+        var rows = readRows(day, aggregatePath, parserVersion, featureVersion, expectedSymbols, rowHashes);
+        int sourceRows = tonglian == null
+                ? manifest.path("discoveredCanonicalSymbols").intValue()
+                : expectedSymbols.size();
+        String readerVersion = tonglian == null ? READER_VERSION : L2TonglianDailyFeaturesManifest.READER_VERSION;
+        String rootIdentity = sha256(root.toString().getBytes(StandardCharsets.UTF_8));
+        String sourceFingerprint = sha256(
+                (rootIdentity + "\n" + manifestSha256 + "\n" + aggregateSha256)
+                        .getBytes(StandardCharsets.UTF_8));
+        var result = new Day(
+                day, manifestPath, aggregatePath, manifestSha256, aggregateSha256,
+                sourceFingerprint, schemaFingerprint(), rootIdentity, sourceRows, readerVersion,
+                tonglian == null ? Map.of() : tonglian.files(), rows);
+        result.assertUnchanged();
+        return result;
+    }
+
+    private static Map<String, String> nativeRowHashes(JsonNode manifest) throws IOException {
         Map<String, String> successfulSymbols = new HashMap<>();
         Set<String> outcomeSymbols = new HashSet<>();
         int emptySymbols = 0;
@@ -108,9 +142,13 @@ public final class L2NativeDailyFeaturesJsonlSource {
         if (successfulSymbols.size() != manifest.path("counts").path("success").intValue()
                 || emptySymbols != manifest.path("counts").path("empty").intValue())
             throw new IOException("Native L2 manifest status counts do not match symbol outcomes");
+        return successfulSymbols;
+    }
 
-        var mapper = new L2DailyFeaturesMapper();
-        var rows = new ArrayList<L2DailyFeatures>(successfulSymbols.size());
+    private static List<L2DailyFeatures> readRows(
+            LocalDate day, Path aggregatePath, String parserVersion, String featureVersion,
+            Set<String> expectedSymbols, Map<String, String> rowHashes) throws Exception {
+        var rows = new ArrayList<L2DailyFeatures>(expectedSymbols.size());
         Set<String> rowSymbols = new HashSet<>();
         try (BufferedReader reader =
                 Files.newBufferedReader(aggregatePath, StandardCharsets.UTF_8)) {
@@ -146,10 +184,8 @@ public final class L2NativeDailyFeaturesJsonlSource {
                                     || value.doubleValue() < -1e-9 || value.doubleValue() > 1 + 1e-9))
                         throw new IOException("Invalid native L2 GMM ratio: " + symbol + " " + field);
                 }
-                String expectedRowHash = successfulSymbols.get(symbol);
-                if (expectedRowHash == null
-                        || !rowSymbols.add(symbol)
-                        || !expectedRowHash.equals(
+                if (!expectedSymbols.contains(symbol) || !rowSymbols.add(symbol)
+                        || !rowHashes.isEmpty() && !rowHashes.get(symbol).equals(
                                 sha256((line + "\n").getBytes(StandardCharsets.UTF_8))))
                     throw new IOException(
                             "Native L2 aggregate row differs from its successful manifest receipt");
@@ -167,34 +203,10 @@ public final class L2NativeDailyFeaturesJsonlSource {
             }
         }
         if (rows.isEmpty()
-                || rows.size() != successfulSymbols.size()
-                || !rowSymbols.equals(successfulSymbols.keySet()))
+                || !rowSymbols.equals(expectedSymbols))
             throw new IOException(
                     "Native L2 aggregate does not contain every successful symbol exactly once");
-
-        String secondManifestSha = hashFile(manifestPath);
-        String secondAggregateSha = hashFile(aggregatePath);
-        if (!manifestSha256.equals(secondManifestSha)
-                || !aggregateSha256.equals(secondAggregateSha))
-            throw new IOException("Native L2 source changed during formal source inspection");
-
-        String rootIdentity = sha256(root.toString().getBytes(StandardCharsets.UTF_8));
-        String schemaFingerprint = schemaFingerprint();
-        String sourceFingerprint =
-                sha256(
-                        (rootIdentity + "\n" + manifestSha256 + "\n" + aggregateSha256)
-                                .getBytes(StandardCharsets.UTF_8));
-        return new Day(
-                day,
-                manifestPath,
-                aggregatePath,
-                manifestSha256,
-                aggregateSha256,
-                sourceFingerprint,
-                schemaFingerprint,
-                rootIdentity,
-                manifest.path("discoveredCanonicalSymbols").intValue(),
-                rows);
+        return rows;
     }
 
     private static void validateManifest(JsonNode manifest, LocalDate day) throws IOException {
@@ -223,13 +235,14 @@ public final class L2NativeDailyFeaturesJsonlSource {
                     "Native L2 discovered universe differs from terminal symbol counts");
     }
 
-    private static void requireRegularFileInside(Path root, Path file) throws IOException {
+    static void requireRegularFileInside(Path root, Path file) throws IOException {
         if (!file.normalize().startsWith(root)
-                || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+                || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+                || !file.toRealPath().startsWith(root))
             throw new IOException("Native L2 source file is missing or outside its output root");
     }
 
-    private static String requiredText(JsonNode node, String field) throws IOException {
+    static String requiredText(JsonNode node, String field) throws IOException {
         JsonNode value = node == null ? null : node.get(field);
         if (value == null || !value.isTextual() || value.textValue().isBlank())
             throw new IOException("Native L2 manifest field is missing: " + field);
@@ -248,7 +261,7 @@ public final class L2NativeDailyFeaturesJsonlSource {
         return sha256(value.toString().getBytes(StandardCharsets.UTF_8));
     }
 
-    private static String hashFile(Path path) throws Exception {
+    static String hashFile(Path path) throws Exception {
         var digest = MessageDigest.getInstance("SHA-256");
         try (var input = Files.newInputStream(path)) {
             byte[] buffer = new byte[1024 * 1024];
@@ -259,11 +272,11 @@ public final class L2NativeDailyFeaturesJsonlSource {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static String sha256(byte[] bytes) throws Exception {
+    static String sha256(byte[] bytes) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 
-    private static boolean isSha256(String value) {
+    static boolean isSha256(String value) {
         return value != null && value.matches("[0-9a-fA-F]{64}");
     }
 }

@@ -10,6 +10,7 @@ import com.zoutrankil.data.domain.DatasetDefinition.StorageType;
 import com.zoutrankil.data.domain.DatasetDefinition.TemporalContract;
 import com.zoutrankil.data.domain.DatasetDefinition.TemporalKind;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
@@ -59,6 +60,8 @@ public final class FredMarketDaily {
 
     public record Parsed(List<Map<String, Object>> rows, int observations, int missingValues) {}
 
+    private record Observation(String date, String value) {}
+
     public static Parsed parse(
             byte[] bytes, String series, Instant observed, LocalDate from, LocalDate through)
             throws Exception {
@@ -72,14 +75,45 @@ public final class FredMarketDaily {
                 || body.path("offset").asInt(-1) != 0
                 || observations.size() >= 100000)
             throw new IllegalArgumentException("FRED 分页或完整观测数量证据不足");
+        var points = new ArrayList<Observation>();
+        for (var point : observations)
+            points.add(new Observation(point.path("date").asText(), point.path("value").asText()));
+        return normalize(points, series, observed, from, through);
+    }
+
+    public static Parsed parsePublicCsv(
+            byte[] bytes, String series, Instant observed, LocalDate from, LocalDate through) {
+        if (!SERIES.contains(series) || through.isBefore(from))
+            throw new IllegalArgumentException("未知指数序列或倒置窗口");
+        var lines = new String(bytes, StandardCharsets.UTF_8).stripTrailing().split("\\R");
+        if (lines.length < 2
+                || lines.length > 100000
+                || !lines[0].equals("observation_date," + series))
+            throw new IllegalArgumentException("FRED 公开 CSV 表头或行数不符");
+        var points = new ArrayList<Observation>();
+        for (int i = 1; i < lines.length; i++) {
+            var columns = lines[i].split(",", -1);
+            if (columns.length != 2) throw new IllegalArgumentException("FRED 公开 CSV 必须为日期和观测值两列");
+            // 下载页以空值标记未发布或休市。归一到 API 缺值规则，保留原 CSV。
+            points.add(new Observation(columns[0], columns[1].isEmpty() ? "." : columns[1]));
+        }
+        return normalize(points, series, observed, from, through);
+    }
+
+    private static Parsed normalize(
+            List<Observation> observations,
+            String series,
+            Instant observed,
+            LocalDate from,
+            LocalDate through) {
         var rows = new ArrayList<Map<String, Object>>();
         var dates = new HashSet<LocalDate>();
         int missing = 0;
         for (var point : observations) {
-            var date = LocalDate.parse(point.path("date").asText());
+            var date = LocalDate.parse(point.date());
             if (date.isBefore(from) || date.isAfter(through) || !dates.add(date))
                 throw new IllegalArgumentException("FRED 日期越界或重复");
-            String value = point.path("value").asText();
+            String value = point.value();
             if (value.equals(".")) {
                 missing++;
                 continue;

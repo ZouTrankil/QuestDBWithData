@@ -41,7 +41,9 @@ final class FredMacroCollector {
             Path work,
             VerifiedMarketDataStore store,
             LocalDate through,
-            List<String> selected)
+            List<String> selected,
+            boolean publicCsv,
+            boolean publishedDay)
             throws Exception {
         Path root = work.toAbsolutePath().normalize();
         Files.createDirectories(root);
@@ -53,7 +55,7 @@ final class FredMacroCollector {
                 var lock = channel.tryLock()) {
             if (lock == null) throw new IllegalStateException("已有指数采集器运行");
             String key = env.getProperty("app.market-data.fred-key", "");
-            if (key.isBlank()) throw new IllegalStateException("本机 FRED key 缺失");
+            if (!publicCsv && key.isBlank()) throw new IllegalStateException("本机 FRED key 缺失");
             LocalDate from =
                     LocalDate.parse(env.getProperty("app.market-data.history-start", "2006-01-01"));
             var d = FredMarketDaily.DEFINITION;
@@ -61,7 +63,10 @@ final class FredMacroCollector {
             store.ensure(d);
             var policy =
                     new PersistentMarketApiBudget.Policy(60, 1000, 1000, 1024L * 1024 * 1024, 1000);
-            String account = VerifiedMarketDataStore.sha(key.getBytes(StandardCharsets.UTF_8));
+            String account =
+                    publicCsv
+                            ? "public-csv"
+                            : VerifiedMarketDataStore.sha(key.getBytes(StandardCharsets.UTF_8));
             // FRED 可单独指定本机代理，不改变其他来源及数据库的连接。
             String proxy = env.getProperty("app.market-data.fred-proxy-url", "");
             if (proxy.isBlank()) proxy = env.getProperty("app.market-data.proxy-url", "");
@@ -72,15 +77,24 @@ final class FredMacroCollector {
                 for (String series : selected) {
                     store.requireNoUnresolved(d.datasetId());
                     URI uri =
-                            URI.create(
-                                    "https://api.stlouisfed.org/fred/series/observations?series_id="
-                                            + series
-                                            + "&observation_start="
-                                            + from
-                                            + "&observation_end="
-                                            + through
-                                            + "&file_type=json&limit=100000&api_key="
-                                            + URLEncoder.encode(key, StandardCharsets.UTF_8));
+                            publicCsv
+                                    ? URI.create(
+                                            "https://fred.stlouisfed.org/graph/fredgraph.csv?id="
+                                                    + series
+                                                    + "&cosd="
+                                                    + from
+                                                    + "&coed="
+                                                    + through)
+                                    : URI.create(
+                                            "https://api.stlouisfed.org/fred/series/observations?series_id="
+                                                    + series
+                                                    + "&observation_start="
+                                                    + from
+                                                    + "&observation_end="
+                                                    + through
+                                                    + "&file_type=json&limit=100000&api_key="
+                                                    + URLEncoder.encode(
+                                                            key, StandardCharsets.UTF_8));
                     // FRED 边缘节点对默认 HTTP/2 和应用 UA 实测重置；使用已验证的 HTTP/1.1 兼容请求头。
                     var headers =
                             Map.of(
@@ -101,13 +115,15 @@ final class FredMacroCollector {
                                     headers,
                                     4 * 1024 * 1024,
                                     Version.HTTP_1_1);
+                    byte[] raw = Files.readAllBytes(response.path());
                     var parsed =
-                            FredMarketDaily.parse(
-                                    Files.readAllBytes(response.path()),
-                                    series,
-                                    response.observedAt(),
-                                    from,
-                                    through);
+                            publicCsv
+                                    ? FredMarketDaily.parsePublicCsv(
+                                            raw, series, response.observedAt(), from, through)
+                                    : FredMarketDaily.parse(
+                                            raw, series, response.observedAt(), from, through);
+                    if (publishedDay && parsed.rows().size() != 1)
+                        throw new IllegalStateException("FRED 公开 CSV 尚无当日有效观测");
                     var before = existing(store, series, from, through);
                     var codec = VerifiedMarketDataStore.codec(d);
                     var old = new LinkedHashMap<String, Map<String, Object>>();

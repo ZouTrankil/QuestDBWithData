@@ -64,7 +64,7 @@ class EtfAdditionalTargetTest {
         SHARE(
                 "java_d016_etf_share_t15",
                 "timestamp",
-                "Exact D016 isolated etf_share QuestDB target identity required",
+                "Exact etf_share QuestDB target identity required",
                 "QuestDB did not return etf_share date range",
                 "QuestDB etf_share date range has invalid types",
                 "Invalid etf_share physical range");
@@ -333,12 +333,17 @@ class EtfAdditionalTargetTest {
 
     @ParameterizedTest
     @EnumSource(Family.class)
-    void basicAndPortfolioAdmitOnlyTheirOwnFormalNamesWithoutIo(Family family) {
+    void eachFamilyAdmitsOnlyItsOwnFormalNameWithoutIo(Family family) {
         var jdbc = mock(JdbcTemplate.class);
         var questdb = mock(QuestDB.class);
+        var formalTable =
+                switch (family) {
+                    case BASIC -> "etf_basic";
+                    case PORTFOLIO -> "etf_portfolio";
+                    case SHARE -> "etf_share";
+                };
         for (var table : List.of("etf_basic", "etf_portfolio", "etf_share", "unrelated")) {
-            if (family == Family.PORTFOLIO && table.equals("etf_portfolio")
-                    || family == Family.BASIC && table.equals("etf_basic"))
+            if (table.equals(formalTable))
                 assertEquals(table, family.target(table, jdbc, questdb).tableName());
             else
                 assertThrows(

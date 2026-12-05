@@ -15,6 +15,7 @@
 | 因子分片发布和复用 | `FactorPipelineService`、`FactorObservationPublicationService` |
 | ETF 因子计算 | `EtfFactorPanelComputation` |
 | 主策略日批 | [主策略说明](main-strategy-java-data.md) |
+| Linux 凌晨同步 | [A 股基础数据定时任务](../deploy/cn-nightly/README.md) |
 
 ## 一次同步怎样才算完成
 

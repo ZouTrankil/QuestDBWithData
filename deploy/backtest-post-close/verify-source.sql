@@ -30,9 +30,15 @@ SELECT * FROM (
         FROM ((
             SELECT d.trade_date,u.ts_code
             FROM ((
-                SELECT DISTINCT trade_date FROM stk_limit ORDER BY trade_date
+                SELECT DISTINCT trade_date FROM stk_limit
+                WHERE trade_date >= '{from}' AND trade_date < '{until}' ORDER BY trade_date
             ) TIMESTAMP(trade_date)) d
-            CROSS JOIN (SELECT DISTINCT ts_code FROM stk_factor) u
+            CROSS JOIN (
+                -- 只有窗口内有因子或停牌记录的证券才能通过下方过滤；ASOF 右侧仍保留历史。
+                SELECT ts_code FROM stk_factor WHERE trade_date >= '{from}' AND trade_date < '{until}'
+                UNION
+                SELECT ts_code FROM stk_suspend WHERE timestamp >= '{from}' AND timestamp < '{until}'
+            ) u
             ORDER BY d.trade_date
         ) TIMESTAMP(trade_date)) x
         ASOF JOIN stk_factor f ON (x.ts_code=f.ts_code)

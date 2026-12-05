@@ -71,15 +71,54 @@ public final class EtfShareSyncJobOwner implements SyncJobOwner {
                     true,
                     true);
 
+    // 沪深补数单独登记。三市场作业的请求、回执和增量凭证继续按原范围核验。
+    public static final SyncJobDefinition EXCHANGE_DEFINITION =
+            new SyncJobDefinition(
+                    "data.etf_share_exchange",
+                    1,
+                    DEFINITION.datasetId(),
+                    DEFINITION.datasetVersion(),
+                    DEFINITION.owner(),
+                    Set.of(Mode.BACKFILL, Mode.RECONCILE),
+                    Mode.BACKFILL,
+                    DEFINITION.parameters(),
+                    DEFINITION.ratePolicyRef(),
+                    DEFINITION.slicePolicyRef(),
+                    DEFINITION.verificationPolicyRef(),
+                    DEFINITION.retry(),
+                    DEFINITION.timeout(),
+                    DEFINITION.budget(),
+                    0,
+                    DEFINITION.dependencies(),
+                    Frequency.MANUAL,
+                    DEFINITION.zone(),
+                    true,
+                    false);
+
     private final CnTradeDateLayout layout;
+    private final boolean formalTable;
 
     public EtfShareSyncJobOwner() {
         this(1);
     }
 
+    public EtfShareSyncJobOwner(int version) {
+        this(version, "");
+    }
+
     @Autowired
-    public EtfShareSyncJobOwner(@Value("${app.sync.etf-share-schema-version:1}") int version) {
+    public EtfShareSyncJobOwner(
+            @Value("${app.sync.etf-share-schema-version:1}") int version,
+            @Value("${app.sync.etf-share-table:java_d016_etf_share_acceptance}") String table) {
         layout = CnTradeDateLayout.fromVersion(version);
+        formalTable = "etf_share".equals(table);
+    }
+
+    static SyncJobDefinition definition(String jobId, int jobVersion) {
+        if (EXCHANGE_DEFINITION.jobId().equals(jobId)
+                && jobVersion == EXCHANGE_DEFINITION.version()) return EXCHANGE_DEFINITION;
+        if (DEFINITION.jobId().equals(jobId)) return definition(jobVersion);
+        throw new IllegalArgumentException("未登记的 ETF 份额作业或版本");
     }
 
     public static SyncJobDefinition forLayout(int version) {
@@ -132,6 +171,7 @@ public final class EtfShareSyncJobOwner implements SyncJobOwner {
 
     @Override
     public List<SyncJobDefinition> syncJobDefinitions() {
-        return List.of(forLayout(layout.schemaVersion()));
+        var defaultJob = forLayout(layout.schemaVersion());
+        return formalTable ? List.of(defaultJob, EXCHANGE_DEFINITION) : List.of(defaultJob);
     }
 }

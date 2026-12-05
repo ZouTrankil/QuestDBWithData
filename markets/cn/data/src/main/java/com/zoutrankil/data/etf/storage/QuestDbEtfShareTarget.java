@@ -1,6 +1,5 @@
 package com.zoutrankil.data.etf.storage;
 
-import com.zoutrankil.data.domain.DatasetDefinition;
 import com.zoutrankil.data.domain.fund.EtfShare;
 import com.zoutrankil.data.domain.fund.EtfShareDataset;
 import com.zoutrankil.data.domain.fund.EtfShareKey;
@@ -36,7 +35,7 @@ public final class QuestDbEtfShareTarget implements EtfShareTarget.Versioned {
         this.layout = Objects.requireNonNull(layout);
         this.jdbc = Objects.requireNonNull(jdbc);
         this.questdb = Objects.requireNonNull(questdb);
-        requireIsolatedTableName(table);
+        EtfShareDataset.requireExecutionTable(table, layout);
         this.table = table;
     }
 
@@ -47,21 +46,14 @@ public final class QuestDbEtfShareTarget implements EtfShareTarget.Versioned {
 
     @Override
     public String targetId() {
-        requireIsolatedTableName(table);
         var rows =
                 jdbc.queryForList(
                         "SELECT id,directoryName FROM tables() WHERE table_name = ?", table);
         if (rows.size() != 1
                 || !(rows.getFirst().get("id") instanceof Number id)
                 || !(rows.getFirst().get("directoryName") instanceof String directory))
-            throw new IllegalStateException(
-                    "Exact D016 isolated etf_share QuestDB target identity required");
+            throw new IllegalStateException("Exact etf_share QuestDB target identity required");
         return StaticTargetIdentity.identify(jdbc, table, id.longValue(), directory);
-    }
-
-    private static void requireIsolatedTableName(String table) {
-        DatasetDefinition.identifier(table);
-        EtfShareDataset.requireIsolatedTable(table);
     }
 
     @Override
@@ -76,7 +68,9 @@ public final class QuestDbEtfShareTarget implements EtfShareTarget.Versioned {
 
     @Override
     public EtfTargetRange range(int version) {
-        String dateColumn = CnTradeDateLayout.fromVersion(version).physicalDateColumn("etf_share");
+        var requestedLayout = CnTradeDateLayout.fromVersion(version);
+        EtfShareDataset.requireExecutionTable(table, requestedLayout);
+        String dateColumn = requestedLayout.physicalDateColumn("etf_share");
         String sql =
                 "SELECT cast(min("
                         + dateColumn

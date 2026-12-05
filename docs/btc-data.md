@@ -33,7 +33,9 @@ Java 下载 Binance Vision 官方 ZIP，正式数据写配置中的远端 QuestD
 
 起止日期都包含，只接收已结束的 UTC 日期。完整月取月包，其余日期取日包。资金费率不完整月份先记录月包缺失，再由 `funding-binance-tail --dataset funding --from ... --through ...` 调官方历史 API 补尾部。
 
-旧 `collect --through ...` 保留原行为，不接管这六张表。
+`collect --through ...` 使用配置起点。主行情指定缺口可用 `collect --from YYYY-MM-DD --through YYYY-MM-DD`。显式起点可以在月中，区间内只登记原队列未覆盖的日期。主行情存入 `crypto_ohlcv`。
+
+日归档返回 404 时，显式窗口可加 `--retry-archive-gaps`。它沿用该日原任务，保留归档失败和两份官方 REST 原件。24 根小时线与原生日线核对通过后才写入。
 
 `crypto_ohlcv`的原八个产品已验收到UTC 2026-11-13，累计373998行、760个来源任务。新增192行小时线和8行日线。见[币价清单](snapshots/crypto-core-incremental-20261113.json)和[查询](../tools/sql/crypto-core-incremental-20261113-reference.sql)。
 

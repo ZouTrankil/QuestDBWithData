@@ -70,7 +70,7 @@ public final class StockSuspendStorage implements Table {
     public Snapshot snapshot() throws Exception {
         Identity before = preflight();
         long txn = writerTxn();
-        // 只按显式布局读物理列；快照仍用原逻辑键编码，不推断或调整时区。
+        // 整表快照按原逻辑键在 Java 排序，避免数据库为有限回读先做全表排序。
         String dateColumn = layout.physicalDateColumn("stk_suspend");
         var rows =
                 jdbc.query(
@@ -78,14 +78,13 @@ public final class StockSuspendStorage implements Table {
                                 + dateColumn
                                 + "\" AS long) AS timestamp_micros FROM \""
                                 + table
-                                + "\" ORDER BY \""
-                                + dateColumn
-                                + "\",\"ts_code\" LIMIT "
+                                + "\" LIMIT "
                                 + (MAX_ROWS + 1),
                         (rs, rowNum) -> physical(rs, rowNum));
         if (rows.size() > MAX_ROWS)
             throw new IllegalStateException("stk_suspend full snapshot exceeds 200,000 rows");
-        byte[] canonical = canonical(rows);
+        var sorted = sortedUnique(rows);
+        byte[] canonical = encodeSorted(sorted);
         if (canonical.length > MAX_BYTES)
             throw new IllegalStateException("stk_suspend snapshot exceeds 32 MiB");
         Identity after = preflight();
@@ -93,7 +92,7 @@ public final class StockSuspendStorage implements Table {
             throw new IllegalStateException("stk_suspend changed while snapshot was read");
         return new Snapshot(
                 before,
-                rows,
+                sorted,
                 HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical)),
                 canonical.length);
     }
@@ -108,9 +107,13 @@ public final class StockSuspendStorage implements Table {
     }
 
     public static byte[] canonical(List<StockSuspend> rows) throws Exception {
+        return encodeSorted(sortedUnique(rows));
+    }
+
+    private static byte[] encodeSorted(List<StockSuspend> rows) throws Exception {
         var digestInput = new ByteArrayOutputStream();
         try (var data = new DataOutputStream(digestInput)) {
-            for (var row : sortedUnique(rows)) {
+            for (var row : rows) {
                 byte[] value = StockSuspendWritePort.CODEC.canonicalBytes(row);
                 data.writeInt(value.length);
                 data.write(value);
